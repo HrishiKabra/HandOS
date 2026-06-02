@@ -118,3 +118,40 @@ def test_truthless_metrics_validate_output_lengths():
 
     with pytest.raises(ValueError, match="length"):
         compute_metrics(sequence, outputs)
+
+
+def test_load_sequence_reads_json_records(tmp_path):
+    input_path = tmp_path / "sequence.json"
+    input_path.write_text(
+        """
+[
+  {"timestamp": 0.0, "x": 0.10, "y": 0.20},
+  {"timestamp": 0.1, "x": 0.20, "y": 0.30}
+]
+""".strip(),
+        encoding="utf-8",
+    )
+
+    from kalman_benchmark import load_sequence
+
+    sequence = load_sequence(input_path)
+
+    assert sequence.timestamps.tolist() == pytest.approx([0.0, 0.1])
+    np.testing.assert_allclose(sequence.observed, [[0.10, 0.20], [0.20, 0.30]])
+    assert sequence.truth is None
+
+
+def test_load_sequence_reads_csv_records(tmp_path):
+    input_path = tmp_path / "sequence.csv"
+    input_path.write_text(
+        "timestamp,x,y\n0.0,0.10,0.20\n0.1,0.20,0.30\n",
+        encoding="utf-8",
+    )
+
+    from kalman_benchmark import load_sequence
+
+    sequence = load_sequence(input_path)
+
+    assert sequence.timestamps.tolist() == pytest.approx([0.0, 0.1])
+    np.testing.assert_allclose(sequence.observed, [[0.10, 0.20], [0.20, 0.30]])
+    assert sequence.truth is None
