@@ -149,3 +149,23 @@ def test_dead_zone_zeroes_small_velocity_and_locks_prediction():
 
     assert kalman.velocity == pytest.approx((0.0, 0.0))
     assert kalman.predict() == pytest.approx(predicted)
+
+
+def test_adaptive_measurement_noise_changes_with_innovation_size():
+    kalman = FingertipKalman(
+        process_noise=0.01,
+        measurement_noise=0.1,
+        dt=1 / 30,
+        dead_zone_threshold=0.0,
+    )
+
+    kalman.update(0.50, 0.50, timestamp=0.0)
+    kalman.update(0.502, 0.501, timestamp=1 / 30)
+    small_innovation_scale = kalman.measurement_noise_scale
+
+    kalman.update(0.90, 0.10, timestamp=2 / 30)
+    large_innovation_scale = kalman.measurement_noise_scale
+
+    assert small_innovation_scale < 1.0
+    assert large_innovation_scale > 1.0
+    assert large_innovation_scale > small_innovation_scale

@@ -5,6 +5,11 @@ import math
 import numpy as np
 
 MIN_COVARIANCE = 1e-9
+LOW_INNOVATION_THRESHOLD = 0.01
+HIGH_INNOVATION_THRESHOLD = 0.08
+MIN_MEASUREMENT_NOISE_SCALE = 0.5
+MAX_MEASUREMENT_NOISE_SCALE = 8.0
+INITIAL_VELOCITY_COVARIANCE = 4.0
 
 
 class FingertipKalman:
@@ -59,7 +64,9 @@ class FingertipKalman:
 
         if self._state is None:
             self._state = np.array([measurement_x, measurement_y, 0.0, 0.0])
-            self._covariance = np.eye(4)
+            self._covariance = np.diag(
+                [1.0, 1.0, INITIAL_VELOCITY_COVARIANCE, INITIAL_VELOCITY_COVARIANCE],
+            )
             self._last_timestamp = timestamp
             return self.predict()
 
@@ -77,6 +84,9 @@ class FingertipKalman:
         )
         innovation = measurement - self._observation_matrix @ predicted_state
         self._last_innovation_norm = float(np.linalg.norm(innovation))
+        self._measurement_noise_scale = self._adaptive_measurement_noise_scale(
+            self._last_innovation_norm,
+        )
         innovation_covariance = (
             self._observation_matrix
             @ predicted_covariance
@@ -139,12 +149,24 @@ class FingertipKalman:
         )
 
     def _measurement_covariance(self) -> np.ndarray:
-        self._measurement_noise_scale = 1.0
         variance = max(
             self.measurement_noise * self._measurement_noise_scale,
             MIN_COVARIANCE,
         )
         return np.eye(2) * variance
+
+    def _adaptive_measurement_noise_scale(self, innovation_norm: float) -> float:
+        if innovation_norm <= LOW_INNOVATION_THRESHOLD:
+            return MIN_MEASUREMENT_NOISE_SCALE
+        if innovation_norm >= HIGH_INNOVATION_THRESHOLD:
+            return MAX_MEASUREMENT_NOISE_SCALE
+
+        threshold_span = HIGH_INNOVATION_THRESHOLD - LOW_INNOVATION_THRESHOLD
+        interpolation_fraction = (
+            innovation_norm - LOW_INNOVATION_THRESHOLD
+        ) / threshold_span
+        scale_span = MAX_MEASUREMENT_NOISE_SCALE - MIN_MEASUREMENT_NOISE_SCALE
+        return MIN_MEASUREMENT_NOISE_SCALE + interpolation_fraction * scale_span
 
     def _apply_dead_zone(self) -> None:
         if self._state is None:
