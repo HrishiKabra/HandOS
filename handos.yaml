@@ -1,0 +1,135 @@
+settings:
+  default_mode: cursor
+  active: true
+  cursor_landmark: 8
+  cooldown_ms: 300
+  hold_ms: 500
+  sequence_window_ms: 600
+  smoothing:
+    process_noise: 0.01
+    measurement_noise: 0.1
+  dead_zone: 8
+  cursor_speed: 1.4
+  detector:
+    pinch_threshold: 0.28
+    swipe_velocity: 1.8
+    swipe_distance: 0.16
+    swipe_dominance: 1.35
+
+modes:
+  - cursor
+  - media
+  - system
+
+gestures:
+  - name: left_click
+    mode: cursor
+    trigger: PINCH:down
+    cooldown_ms: 180
+    action:
+      type: click
+      button: left
+
+  - name: right_click
+    mode: cursor
+    trigger: PINCH_MID:down
+    cooldown_ms: 250
+    action:
+      type: click
+      button: right
+
+  - name: drag_start
+    mode: cursor
+    trigger: PINCH:hold
+    hold_ms: 400
+    action:
+      type: mouse_down
+      button: left
+
+  - name: drag_release
+    mode: cursor
+    trigger: PINCH:up
+    cooldown_ms: 100
+    action:
+      type: mouse_up
+      button: left
+
+  - name: scroll_mode
+    mode: cursor
+    trigger: PEACE
+    action:
+      type: set_cursor_landmark
+      landmark: 8
+
+  - name: switch_to_media
+    mode: cursor
+    trigger: SWIPE_UP:down
+    action:
+      type: switch_mode
+      mode: media
+
+  - name: play_pause
+    mode: media
+    trigger: OPEN:hold
+    hold_ms: 300
+    action:
+      type: key
+      combo: media_play_pause
+
+  - name: next_track
+    mode: media
+    trigger: SWIPE_RIGHT:down
+    action:
+      type: key
+      combo: media_next
+
+  - name: previous_track
+    mode: media
+    trigger: SWIPE_LEFT:down
+    action:
+      type: key
+      combo: media_previous
+
+  - name: exit_media
+    mode: media
+    trigger: FIST:hold
+    hold_ms: 350
+    action:
+      type: switch_mode
+      mode: cursor
+
+  - name: mission_control
+    modes:
+      - cursor
+      - system
+    trigger:
+      sequence:
+        - FIST
+        - OPEN
+      window_ms: 600
+    action:
+      type: key
+      combo: ctrl+up
+
+  - name: screenshot
+    mode: cursor
+    trigger:
+      sequence:
+        - PEACE
+        - FIST
+        - PEACE
+      window_ms: 1000
+    action:
+      type: shell
+      command: "screencapture -i ~/Desktop/screenshot_$(date +%s).png"
+
+  - name: deactivate
+    modes:
+      - cursor
+      - media
+      - system
+    trigger: OPEN:hold
+    hold_ms: 1000
+    cooldown_ms: 500
+    action:
+      type: toggle_active
