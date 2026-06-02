@@ -94,6 +94,7 @@ class FingertipKalman:
             residual_update @ predicted_covariance @ residual_update.T
             + kalman_gain @ measurement_covariance @ kalman_gain.T
         )
+        self._apply_dead_zone()
         return self.predict()
 
     def predict(self) -> tuple[float, float]:
@@ -144,6 +145,15 @@ class FingertipKalman:
             MIN_COVARIANCE,
         )
         return np.eye(2) * variance
+
+    def _apply_dead_zone(self) -> None:
+        if self._state is None:
+            return
+
+        speed = math.hypot(float(self._state[2]), float(self._state[3]))
+        if speed < self.dead_zone_threshold:
+            self._state[2] = 0.0
+            self._state[3] = 0.0
 
     @staticmethod
     def _validate_finite(name: str, value: float) -> float:

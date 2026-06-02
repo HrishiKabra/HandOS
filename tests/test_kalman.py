@@ -116,3 +116,36 @@ def test_zero_noise_configuration_remains_numerically_stable():
         estimate = kalman.update(0.5, 0.5, timestamp=frame / 30)
 
     assert estimate == pytest.approx((0.5, 0.5))
+
+
+def test_update_returns_one_frame_prediction():
+    kalman = FingertipKalman(
+        process_noise=0.05,
+        measurement_noise=0.01,
+        dt=0.1,
+        dead_zone_threshold=0.0,
+    )
+
+    kalman.update(0.10, 0.50, timestamp=0.0)
+    kalman.update(0.20, 0.50, timestamp=0.1)
+    kalman.update(0.30, 0.50, timestamp=0.2)
+    predicted = kalman.update(0.40, 0.50, timestamp=0.3)
+
+    assert predicted[0] > 0.40
+    assert predicted[1] == pytest.approx(0.50, abs=0.03)
+    assert kalman.predict() == pytest.approx(predicted)
+
+
+def test_dead_zone_zeroes_small_velocity_and_locks_prediction():
+    kalman = FingertipKalman(
+        process_noise=0.01,
+        measurement_noise=0.1,
+        dt=0.1,
+        dead_zone_threshold=10.0,
+    )
+
+    kalman.update(0.50, 0.50, timestamp=0.0)
+    predicted = kalman.update(0.501, 0.5005, timestamp=0.1)
+
+    assert kalman.velocity == pytest.approx((0.0, 0.0))
+    assert kalman.predict() == pytest.approx(predicted)
