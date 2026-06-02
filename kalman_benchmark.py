@@ -7,6 +7,9 @@ import numpy as np
 
 from handos.kalman import FingertipKalman
 
+# Synthetic replay settings chosen for responsive tracking in the deterministic
+# reference benchmark. These are not production cursor defaults or a guarantee
+# that Kalman still-position RMSE beats raw noise for every seed/sample count.
 BENCHMARK_PROCESS_NOISE = 5.0
 BENCHMARK_MEASUREMENT_NOISE = 0.001
 BENCHMARK_DEAD_ZONE_THRESHOLD = 0.001
@@ -41,11 +44,9 @@ def generate_synthetic_sequence(samples: int = 180, seed: int = 3) -> SequenceDa
 
     truth = np.empty((samples, 2), dtype=float)
     truth[:first_end] = start
-    truth[first_end:final_start] = np.linspace(
-        start,
-        end,
-        final_start - first_end,
-    )
+    motion_count = final_start - first_end
+    fractions = np.arange(1, motion_count + 1, dtype=float) / (motion_count + 1)
+    truth[first_end:final_start] = start + fractions[:, np.newaxis] * (end - start)
     truth[final_start:] = end
 
     still_mask = np.zeros(samples, dtype=bool)
@@ -66,9 +67,7 @@ def generate_synthetic_sequence(samples: int = 180, seed: int = 3) -> SequenceDa
 
 
 def ema_filter(points: np.ndarray, alpha: float = 0.25) -> np.ndarray:
-    points = np.asarray(points, dtype=float)
-    if len(points) == 0:
-        raise ValueError("points must not be empty")
+    points = _validate_points("points", points)
 
     filtered = np.empty_like(points)
     filtered[0] = points[0]
@@ -78,15 +77,9 @@ def ema_filter(points: np.ndarray, alpha: float = 0.25) -> np.ndarray:
 
 
 def kalman_filter(points: np.ndarray, timestamps: np.ndarray) -> np.ndarray:
-    points = np.asarray(points, dtype=float)
-    timestamps = np.asarray(timestamps, dtype=float)
-    if len(points) == 0:
-        raise ValueError("points must not be empty")
-    if len(points) != len(timestamps):
-        raise ValueError("points and timestamps must have matching lengths")
+    points = _validate_points("points", points)
+    timestamps = _validate_timestamps(timestamps, expected_length=len(points))
 
-    # Benchmark tuning intentionally favors responsiveness on the synthetic replay
-    # so still-segment RMS error measures filtered tracking instead of settling lag.
     kalman = FingertipKalman(
         process_noise=BENCHMARK_PROCESS_NOISE,
         measurement_noise=BENCHMARK_MEASUREMENT_NOISE,
@@ -100,10 +93,11 @@ def kalman_filter(points: np.ndarray, timestamps: np.ndarray) -> np.ndarray:
 
 
 def run_filters(sequence: SequenceData) -> FilterOutputs:
+    observed = _validate_points("sequence.observed", sequence.observed)
     return FilterOutputs(
-        raw=np.asarray(sequence.observed, dtype=float).copy(),
-        ema=ema_filter(sequence.observed),
-        kalman=kalman_filter(sequence.observed, sequence.timestamps),
+        raw=observed.copy(),
+        ema=ema_filter(observed),
+        kalman=kalman_filter(observed, sequence.timestamps),
     )
 
 
@@ -111,10 +105,16 @@ def compute_metrics(
     sequence: SequenceData,
     outputs: FilterOutputs,
 ) -> dict[str, dict[str, float]]:
+    """Compute benchmark metrics for raw, EMA, and Kalman outputs.
+
+    With truth data, ``jitter_rms`` is still-segment position RMSE and
+    ``lag_rmse`` is motion-segment position RMSE. Without truth, ``jitter_rms``
+    falls back to path smoothness and ``lag_rmse`` is NaN.
+    """
     filters = {
-        "raw": outputs.raw,
-        "ema": outputs.ema,
-        "kalman": outputs.kalman,
+        "raw": _validate_points("raw output", outputs.raw),
+        "ema": _validate_points("ema output", outputs.ema),
+        "kalman": _validate_points("kalman output", outputs.kalman),
     }
     if sequence.truth is None:
         return {
@@ -125,18 +125,34 @@ def compute_metrics(
             for name, points in filters.items()
         }
 
+    truth = _validate_points("truth", sequence.truth)
     return {
         name: {
-            "jitter_rms": _rms_error(points, sequence.truth, sequence.still_mask),
-            "lag_rmse": _rms_error(points, sequence.truth, sequence.motion_mask),
+            "jitter_rms": _rms_error(points, truth, sequence.still_mask),
+            "lag_rmse": _rms_error(points, truth, sequence.motion_mask),
         }
         for name, points in filters.items()
     }
 
 
 def _rms_error(points: np.ndarray, reference: np.ndarray, mask: np.ndarray) -> float:
-    selected_points = np.asarray(points, dtype=float)[mask]
-    selected_reference = np.asarray(reference, dtype=float)[mask]
+    points = _validate_points("points", points)
+    reference = _validate_points("reference", reference)
+    if points.shape != reference.shape:
+        raise ValueError(
+            "points and reference must have matching shape; "
+            f"got {points.shape} and {reference.shape}",
+        )
+
+    mask = np.asarray(mask, dtype=bool)
+    if mask.ndim != 1 or len(mask) != len(points):
+        raise ValueError(
+            "mask must have shape (N,) matching points; "
+            f"got {mask.shape} for points shape {points.shape}",
+        )
+
+    selected_points = points[mask]
+    selected_reference = reference[mask]
     if len(selected_points) == 0:
         return math.nan
 
@@ -145,9 +161,30 @@ def _rms_error(points: np.ndarray, reference: np.ndarray, mask: np.ndarray) -> f
 
 
 def _path_smoothness(points: np.ndarray) -> float:
-    points = np.asarray(points, dtype=float)
+    points = _validate_points("points", points)
     if len(points) < 2:
         return math.nan
 
     deltas = np.diff(points, axis=0)
     return float(np.sqrt(np.mean(np.sum(deltas * deltas, axis=1))))
+
+
+def _validate_points(name: str, points: np.ndarray) -> np.ndarray:
+    points = np.asarray(points, dtype=float)
+    if points.ndim != 2 or points.shape[1:] != (2,):
+        raise ValueError(f"{name} must have shape (N, 2); got {points.shape}")
+    if len(points) == 0:
+        raise ValueError(f"{name} must have shape (N, 2) with N > 0")
+    return points
+
+
+def _validate_timestamps(timestamps: np.ndarray, expected_length: int) -> np.ndarray:
+    timestamps = np.asarray(timestamps, dtype=float)
+    if timestamps.ndim != 1 or len(timestamps) != expected_length:
+        raise ValueError(
+            "timestamps must be a 1D array matching points length; "
+            f"got shape {timestamps.shape}, expected length {expected_length}",
+        )
+    if not np.all(np.isfinite(timestamps)):
+        raise ValueError("timestamps must contain only finite values")
+    return timestamps
