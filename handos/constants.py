@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+
+HANDOS_DIR_NAME = ".handos"
+CONFIG_FILENAME = "handos.yaml"
+CALIBRATION_FILENAME = "calibration.json"
+
+DEFAULT_CAMERA_WIDTH = 1280
+DEFAULT_CAMERA_HEIGHT = 720
+DEFAULT_TARGET_FPS = 30
+DEFAULT_SCREEN_SIZE = (1920, 1080)
+
+DEFAULT_CURSOR_SPEED = 1.0
+DEFAULT_CURSOR_PROCESS_NOISE = 0.01
+DEFAULT_CURSOR_MEASUREMENT_NOISE = 0.1
+DEFAULT_CURSOR_DEAD_ZONE = 0.0
+DEFAULT_KALMAN_DT = 1 / DEFAULT_TARGET_FPS
+DEFAULT_KALMAN_DEAD_ZONE = 0.002
+DEFAULT_CURSOR_LANDMARK = 8
+
+CALIBRATION_SAMPLES_PER_TARGET = 5
+CALIBRATION_TARGET_MARGIN_RATIO = 0.08
+
+
+def default_handos_dir() -> Path:
+    return Path.home() / HANDOS_DIR_NAME
+
+
+def default_config_path() -> Path:
+    return default_handos_dir() / CONFIG_FILENAME
+
+
+def default_calibration_path() -> Path:
+    return default_handos_dir() / CALIBRATION_FILENAME
+
+
+__all__ = [
+    "CALIBRATION_FILENAME",
+    "CALIBRATION_SAMPLES_PER_TARGET",
+    "CALIBRATION_TARGET_MARGIN_RATIO",
+    "CONFIG_FILENAME",
+    "DEFAULT_CAMERA_HEIGHT",
+    "DEFAULT_CAMERA_WIDTH",
+    "DEFAULT_CURSOR_DEAD_ZONE",
+    "DEFAULT_CURSOR_LANDMARK",
+    "DEFAULT_CURSOR_MEASUREMENT_NOISE",
+    "DEFAULT_CURSOR_PROCESS_NOISE",
+    "DEFAULT_CURSOR_SPEED",
+    "DEFAULT_KALMAN_DEAD_ZONE",
+    "DEFAULT_KALMAN_DT",
+    "DEFAULT_SCREEN_SIZE",
+    "DEFAULT_TARGET_FPS",
+    "HANDOS_DIR_NAME",
+    "default_calibration_path",
+    "default_config_path",
+    "default_handos_dir",
+]
