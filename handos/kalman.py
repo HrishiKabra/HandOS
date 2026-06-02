@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 
 class FingertipKalman:
     """Four-state fingertip Kalman filter for normalized camera coordinates."""
@@ -24,6 +26,10 @@ class FingertipKalman:
             "dead_zone_threshold",
             dead_zone_threshold,
         )
+        self._identity = np.eye(4)
+        self._observation_matrix = np.array(
+            [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
+        )
         self.reset()
 
     @property
@@ -42,15 +48,16 @@ class FingertipKalman:
     def velocity(self) -> tuple[float, float]:
         if self._state is None:
             return (0.0, 0.0)
-        return (self._state[2], self._state[3])
+        return (float(self._state[2]), float(self._state[3]))
 
     def update(self, x: float, y: float, timestamp: float) -> tuple[float, float]:
         measurement_x = self._validate_finite("measurement x", x)
         measurement_y = self._validate_finite("measurement y", y)
-        self._validate_finite("timestamp", timestamp)
+        timestamp = self._validate_finite("timestamp", timestamp)
 
         if self._state is None:
-            self._state = [measurement_x, measurement_y, 0.0, 0.0]
+            self._state = np.array([measurement_x, measurement_y, 0.0, 0.0])
+            self._covariance = np.eye(4)
             self._last_timestamp = timestamp
             return self.predict()
 
@@ -59,20 +66,76 @@ class FingertipKalman:
 
         self._current_dt = timestamp - self._last_timestamp
         self._last_timestamp = timestamp
-        self._state[0] = measurement_x
-        self._state[1] = measurement_y
+        transition = self._transition_matrix(self._current_dt)
+        process_covariance = self._process_covariance(self._current_dt)
+        measurement = np.array([measurement_x, measurement_y])
+        predicted_state = transition @ self._state
+        predicted_covariance = (
+            transition @ self._covariance @ transition.T + process_covariance
+        )
+        innovation = measurement - self._observation_matrix @ predicted_state
+        self._last_innovation_norm = float(np.linalg.norm(innovation))
+        innovation_covariance = (
+            self._observation_matrix
+            @ predicted_covariance
+            @ self._observation_matrix.T
+            + self._measurement_covariance()
+        )
+        kalman_gain = (
+            predicted_covariance
+            @ self._observation_matrix.T
+            @ np.linalg.inv(innovation_covariance)
+        )
+        self._state = predicted_state + kalman_gain @ innovation
+        self._covariance = (
+            self._identity - kalman_gain @ self._observation_matrix
+        ) @ predicted_covariance
         return self.predict()
 
     def predict(self) -> tuple[float, float]:
         if self._state is None:
             return (0.0, 0.0)
-        return (self._clip01(self._state[0]), self._clip01(self._state[1]))
+        predicted_state = self._transition_matrix(self._current_dt) @ self._state
+        return (
+            float(self._clip01(predicted_state[0])),
+            float(self._clip01(predicted_state[1])),
+        )
 
     def reset(self) -> None:
-        self._state: list[float] | None = None
+        self._state: np.ndarray | None = None
+        self._covariance = np.eye(4)
         self._last_timestamp: float | None = None
         self._current_dt = self.default_dt
         self._measurement_noise_scale = 1.0
+        self._last_innovation_norm = 0.0
+
+    @staticmethod
+    def _transition_matrix(dt: float) -> np.ndarray:
+        return np.array(
+            [
+                [1.0, 0.0, dt, 0.0],
+                [0.0, 1.0, 0.0, dt],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        )
+
+    def _process_covariance(self, dt: float) -> np.ndarray:
+        dt2 = dt * dt
+        dt3 = dt2 * dt
+        dt4 = dt2 * dt2
+        return self.process_noise * np.array(
+            [
+                [dt4 / 4.0, 0.0, dt3 / 2.0, 0.0],
+                [0.0, dt4 / 4.0, 0.0, dt3 / 2.0],
+                [dt3 / 2.0, 0.0, dt2, 0.0],
+                [0.0, dt3 / 2.0, 0.0, dt2],
+            ],
+        )
+
+    def _measurement_covariance(self) -> np.ndarray:
+        self._measurement_noise_scale = 1.0
+        return np.eye(2) * self.measurement_noise * self._measurement_noise_scale
 
     @staticmethod
     def _validate_finite(name: str, value: float) -> float:

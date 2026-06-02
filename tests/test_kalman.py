@@ -54,3 +54,50 @@ def test_reset_returns_filter_to_uninitialized_state():
     assert kalman.current_dt == pytest.approx(1 / 30)
     assert kalman.measurement_noise_scale == pytest.approx(1.0)
     assert kalman.predict() == pytest.approx((0.0, 0.0))
+
+
+def test_repeated_measurements_converge_to_observed_position():
+    kalman = FingertipKalman(
+        process_noise=0.01,
+        measurement_noise=0.05,
+        dt=1 / 30,
+        dead_zone_threshold=0.0,
+    )
+
+    estimate = (0.0, 0.0)
+    for frame in range(1, 45):
+        estimate = kalman.update(0.72, 0.24, timestamp=frame / 30)
+
+    assert estimate == pytest.approx((0.72, 0.24), abs=0.015)
+
+
+def test_update_uses_real_timestamp_delta():
+    kalman = FingertipKalman(process_noise=0.01, measurement_noise=0.1, dt=1 / 30)
+
+    kalman.update(0.2, 0.3, timestamp=10.0)
+    kalman.update(0.3, 0.4, timestamp=10.125)
+
+    assert kalman.current_dt == pytest.approx(0.125)
+
+
+def test_non_monotonic_timestamp_is_rejected():
+    kalman = FingertipKalman(process_noise=0.01, measurement_noise=0.1, dt=1 / 30)
+    kalman.update(0.2, 0.3, timestamp=10.0)
+
+    with pytest.raises(ValueError, match="timestamp"):
+        kalman.update(0.3, 0.4, timestamp=10.0)
+
+
+def test_filter_does_not_snap_directly_to_noisy_measurement():
+    kalman = FingertipKalman(
+        process_noise=0.01,
+        measurement_noise=0.5,
+        dt=1 / 30,
+        dead_zone_threshold=0.0,
+    )
+
+    kalman.update(0.50, 0.50, timestamp=0.0)
+    estimate = kalman.update(0.80, 0.50, timestamp=1 / 30)
+
+    assert 0.50 < estimate[0] < 0.80
+    assert estimate[1] == pytest.approx(0.50)
