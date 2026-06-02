@@ -76,3 +76,45 @@ def test_metrics_reject_output_shape_mismatches():
 
     with pytest.raises(ValueError, match="shape"):
         compute_metrics(sequence, bad_outputs)
+
+
+def test_filters_reject_non_finite_points():
+    from kalman_benchmark import ema_filter, kalman_filter
+
+    points = np.array([[0.1, 0.2], [math.nan, 0.3]])
+
+    with pytest.raises(ValueError, match="finite"):
+        ema_filter(points)
+
+    with pytest.raises(ValueError, match="finite"):
+        kalman_filter(points, np.array([0.0, 0.1]))
+
+
+def test_ema_filter_rejects_invalid_alpha():
+    from kalman_benchmark import ema_filter
+
+    points = np.array([[0.1, 0.2], [0.2, 0.3]])
+
+    for alpha in (-0.1, 0.0, 1.1, math.nan):
+        with pytest.raises(ValueError, match="alpha"):
+            ema_filter(points, alpha=alpha)
+
+
+def test_truthless_metrics_validate_output_lengths():
+    from kalman_benchmark import FilterOutputs, SequenceData
+
+    sequence = SequenceData(
+        timestamps=np.array([0.0, 0.1]),
+        observed=np.array([[0.1, 0.2], [0.2, 0.3]]),
+        truth=None,
+        still_mask=np.array([False, False]),
+        motion_mask=np.array([True, True]),
+    )
+    outputs = FilterOutputs(
+        raw=np.array([[0.1, 0.2]]),
+        ema=np.array([[0.1, 0.2], [0.2, 0.3]]),
+        kalman=np.array([[0.1, 0.2], [0.2, 0.3]]),
+    )
+
+    with pytest.raises(ValueError, match="length"):
+        compute_metrics(sequence, outputs)

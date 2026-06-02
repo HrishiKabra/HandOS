@@ -68,6 +68,7 @@ def generate_synthetic_sequence(samples: int = 180, seed: int = 3) -> SequenceDa
 
 def ema_filter(points: np.ndarray, alpha: float = 0.25) -> np.ndarray:
     points = _validate_points("points", points)
+    alpha = _validate_alpha(alpha)
 
     filtered = np.empty_like(points)
     filtered[0] = points[0]
@@ -111,10 +112,18 @@ def compute_metrics(
     ``lag_rmse`` is motion-segment position RMSE. Without truth, ``jitter_rms``
     falls back to path smoothness and ``lag_rmse`` is NaN.
     """
+    timestamps = _validate_timestamps(
+        sequence.timestamps,
+        expected_length=len(_validate_points("sequence.observed", sequence.observed)),
+    )
     filters = {
-        "raw": _validate_points("raw output", outputs.raw),
-        "ema": _validate_points("ema output", outputs.ema),
-        "kalman": _validate_points("kalman output", outputs.kalman),
+        "raw": _validate_output_points("raw output", outputs.raw, len(timestamps)),
+        "ema": _validate_output_points("ema output", outputs.ema, len(timestamps)),
+        "kalman": _validate_output_points(
+            "kalman output",
+            outputs.kalman,
+            len(timestamps),
+        ),
     }
     if sequence.truth is None:
         return {
@@ -175,7 +184,30 @@ def _validate_points(name: str, points: np.ndarray) -> np.ndarray:
         raise ValueError(f"{name} must have shape (N, 2); got {points.shape}")
     if len(points) == 0:
         raise ValueError(f"{name} must have shape (N, 2) with N > 0")
+    if not np.all(np.isfinite(points)):
+        raise ValueError(f"{name} must contain only finite values")
     return points
+
+
+def _validate_output_points(
+    name: str,
+    points: np.ndarray,
+    expected_length: int,
+) -> np.ndarray:
+    points = _validate_points(name, points)
+    if len(points) != expected_length:
+        raise ValueError(
+            f"{name} length must match sequence length; "
+            f"got {len(points)}, expected {expected_length}",
+        )
+    return points
+
+
+def _validate_alpha(alpha: float) -> float:
+    alpha = float(alpha)
+    if not math.isfinite(alpha) or alpha <= 0.0 or alpha > 1.0:
+        raise ValueError("alpha must be finite and satisfy 0 < alpha <= 1")
+    return alpha
 
 
 def _validate_timestamps(timestamps: np.ndarray, expected_length: int) -> np.ndarray:
