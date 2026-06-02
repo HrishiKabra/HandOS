@@ -136,6 +136,23 @@ def test_update_returns_one_frame_prediction():
     assert kalman.predict() == pytest.approx(predicted)
 
 
+def test_initial_velocity_uncertainty_allows_prediction_under_adaptive_noise():
+    kalman = FingertipKalman(
+        process_noise=0.05,
+        measurement_noise=0.01,
+        dt=0.1,
+        dead_zone_threshold=0.0,
+    )
+
+    kalman.update(0.10, 0.50, timestamp=0.0)
+    kalman.update(0.20, 0.50, timestamp=0.1)
+    kalman.update(0.30, 0.50, timestamp=0.2)
+    predicted = kalman.update(0.40, 0.50, timestamp=0.3)
+
+    assert predicted[0] > 0.40
+    assert kalman.measurement_noise_scale == pytest.approx(8.0)
+
+
 def test_dead_zone_zeroes_small_velocity_and_locks_prediction():
     kalman = FingertipKalman(
         process_noise=0.01,
@@ -169,3 +186,13 @@ def test_adaptive_measurement_noise_changes_with_innovation_size():
     assert small_innovation_scale < 1.0
     assert large_innovation_scale > 1.0
     assert large_innovation_scale > small_innovation_scale
+
+
+def test_adaptive_measurement_noise_scale_is_bounded():
+    kalman = FingertipKalman(process_noise=0.01, measurement_noise=0.1, dt=1 / 30)
+
+    assert kalman._adaptive_measurement_noise_scale(0.0) == pytest.approx(0.5)
+    assert kalman._adaptive_measurement_noise_scale(0.01) == pytest.approx(0.5)
+    assert kalman._adaptive_measurement_noise_scale(0.08) == pytest.approx(8.0)
+    assert kalman._adaptive_measurement_noise_scale(1.0) == pytest.approx(8.0)
+    assert kalman._adaptive_measurement_noise_scale(0.045) == pytest.approx(4.25)

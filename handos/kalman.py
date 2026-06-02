@@ -9,6 +9,8 @@ LOW_INNOVATION_THRESHOLD = 0.01
 HIGH_INNOVATION_THRESHOLD = 0.08
 MIN_MEASUREMENT_NOISE_SCALE = 0.5
 MAX_MEASUREMENT_NOISE_SCALE = 8.0
+# Velocity starts unobserved; higher uncertainty prevents adaptive high
+# measurement noise from under-estimating early one-frame-ahead compensation.
 INITIAL_VELOCITY_COVARIANCE = 4.0
 
 
