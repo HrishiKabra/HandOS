@@ -108,8 +108,7 @@ def run_calibration(
 
     try:
         pipeline.start()
-        cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
-        cv2.resizeWindow(window_name, screen_width, screen_height)
+        _configure_calibration_window(cv2, window_name, screen_width, screen_height)
 
         for target_index, target in enumerate(screen_targets, start=1):
             samples: list[tuple[float, float]] = []
@@ -224,6 +223,30 @@ def _screen_targets(width: int, height: int) -> list[tuple[float, float]]:
         (width - margin_x, height - margin_y),
         (margin_x, height - margin_y),
     ]
+
+
+def _configure_calibration_window(
+    cv2: Any,
+    window_name: str,
+    screen_width: int,
+    screen_height: int,
+) -> None:
+    cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+    try:
+        cv2.moveWindow(window_name, 0, 0)
+    except Exception:
+        pass
+    cv2.resizeWindow(window_name, screen_width, screen_height)
+    fullscreen_property = getattr(cv2, "WND_PROP_FULLSCREEN", None)
+    fullscreen_value = getattr(cv2, "WINDOW_FULLSCREEN", None)
+    if fullscreen_property is None or fullscreen_value is None:
+        return
+    try:
+        cv2.setWindowProperty(window_name, fullscreen_property, fullscreen_value)
+    except Exception:
+        # Some OpenCV backends expose fullscreen constants but do not support
+        # setting them. The window is still positioned and sized deterministically.
+        pass
 
 
 def _draw_calibration_target(

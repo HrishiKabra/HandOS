@@ -25,6 +25,7 @@ gestures:
   - name: left_click
     mode: cursor
     trigger: PINCH:down
+    release: PINCH:up
     cooldown_ms: 180
     action:
       type: click
@@ -128,7 +129,7 @@ gestures:
       - cursor
       - media
       - system
-    trigger: OPEN:hold
+    trigger: GUN:hold
     hold_ms: 1000
     cooldown_ms: 500
     action:

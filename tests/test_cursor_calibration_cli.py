@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 import importlib
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +43,42 @@ def test_calibration_save_load_apply_and_numpy_fallback_transform(tmp_path, monk
     )
 
     assert apply_transform(transform, (0.25, 0.5)) == pytest.approx((25.0, 100.0))
+
+
+def test_calibration_window_is_positioned_for_screen_space_targets():
+    from handos.calibration import _configure_calibration_window
+
+    fake_cv2 = SimpleNamespace(
+        WINDOW_NORMAL=1,
+        WND_PROP_FULLSCREEN=2,
+        WINDOW_FULLSCREEN=3,
+        calls=[],
+    )
+
+    def record(name):
+        def inner(*args):
+            fake_cv2.calls.append((name, args))
+
+        return inner
+
+    fake_cv2.namedWindow = record("namedWindow")
+    fake_cv2.moveWindow = record("moveWindow")
+    fake_cv2.resizeWindow = record("resizeWindow")
+    fake_cv2.setWindowProperty = record("setWindowProperty")
+
+    _configure_calibration_window(fake_cv2, "HandOS calibration", 1920, 1080)
+
+    assert ("namedWindow", ("HandOS calibration", fake_cv2.WINDOW_NORMAL)) in fake_cv2.calls
+    assert ("moveWindow", ("HandOS calibration", 0, 0)) in fake_cv2.calls
+    assert ("resizeWindow", ("HandOS calibration", 1920, 1080)) in fake_cv2.calls
+    assert (
+        "setWindowProperty",
+        (
+            "HandOS calibration",
+            fake_cv2.WND_PROP_FULLSCREEN,
+            fake_cv2.WINDOW_FULLSCREEN,
+        ),
+    ) in fake_cv2.calls
 
 
 def test_cursor_tracker_baselines_then_moves_and_accepts_object_landmarks():
@@ -197,6 +234,140 @@ def test_cli_resolve_config_priority(tmp_path, monkeypatch):
     cwd_config.unlink()
 
     assert resolve_config_path(None) == home_config
+
+
+def test_cli_hot_reload_reloads_runtime_and_cursor_settings(tmp_path):
+    from handos.cli import (
+        _build_cursor_tracker,
+        _config_mtime,
+        _load_settings,
+        _reload_if_config_changed,
+    )
+    from handos.hid_device import VirtualHIDDevice
+    from handos.runtime import GestureRuntime
+
+    config_path = write_config(
+        tmp_path,
+        {
+            "settings": {
+                "default_mode": "cursor",
+                "cursor_speed": 1.0,
+                "cooldown_ms": 0,
+            },
+            "modes": ["cursor", "media"],
+            "gestures": [],
+        },
+    )
+    hid = VirtualHIDDevice(dry_run=True)
+    runtime = GestureRuntime(str(config_path), hid)
+    runtime.load_config()
+    tracker = _build_cursor_tracker(hid, _load_settings(config_path), runtime)
+    known_mtime = _config_mtime(config_path)
+
+    unchanged_mtime, unchanged_runtime, unchanged_tracker = _reload_if_config_changed(
+        config_path,
+        known_mtime,
+        runtime,
+        hid,
+        tracker,
+    )
+    assert unchanged_mtime == known_mtime
+    assert unchanged_runtime is runtime
+    assert unchanged_tracker is tracker
+
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "settings": {
+                    "default_mode": "media",
+                    "cursor_speed": 2.5,
+                    "cooldown_ms": 0,
+                },
+                "modes": ["cursor", "media"],
+                "gestures": [],
+            },
+        ),
+        encoding="utf-8",
+    )
+    os.utime(
+        config_path,
+        ns=(known_mtime + 1_000_000_000, known_mtime + 1_000_000_000),
+    )
+
+    reloaded_mtime, reloaded_runtime, reloaded_tracker = _reload_if_config_changed(
+        config_path,
+        known_mtime,
+        runtime,
+        hid,
+        tracker,
+    )
+
+    assert reloaded_mtime != known_mtime
+    assert reloaded_runtime is not runtime
+    assert reloaded_tracker is not tracker
+    assert reloaded_tracker.cursor_speed == pytest.approx(2.5)
+    assert reloaded_runtime.get_current_mode() == "media"
+    assert runtime.get_current_mode() == "cursor"
+
+
+def test_cli_hot_reload_failure_leaves_runtime_and_tracker_unchanged(tmp_path):
+    from handos.cli import (
+        _build_cursor_tracker,
+        _config_mtime,
+        _load_settings,
+        _reload_if_config_changed,
+    )
+    from handos.hid_device import VirtualHIDDevice
+    from handos.runtime import GestureRuntime
+
+    config_path = write_config(
+        tmp_path,
+        {
+            "settings": {
+                "default_mode": "cursor",
+                "cursor_speed": 1.0,
+                "cooldown_ms": 0,
+            },
+            "modes": ["cursor", "media"],
+            "gestures": [],
+        },
+    )
+    hid = VirtualHIDDevice(dry_run=True)
+    runtime = GestureRuntime(str(config_path), hid)
+    runtime.load_config()
+    tracker = _build_cursor_tracker(hid, _load_settings(config_path), runtime)
+    known_mtime = _config_mtime(config_path)
+
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "settings": {
+                    "default_mode": "media",
+                    "cursor_speed": -1,
+                    "cooldown_ms": 0,
+                },
+                "modes": ["cursor", "media"],
+                "gestures": [],
+            },
+        ),
+        encoding="utf-8",
+    )
+    os.utime(
+        config_path,
+        ns=(known_mtime + 1_000_000_000, known_mtime + 1_000_000_000),
+    )
+
+    with pytest.raises(ValueError, match="cursor_speed"):
+        _reload_if_config_changed(
+            config_path,
+            known_mtime,
+            runtime,
+            hid,
+            tracker,
+        )
+
+    assert runtime.get_current_mode() == "cursor"
+    assert tracker.cursor_speed == pytest.approx(1.0)
 
 
 def test_pipeline_and_hud_import_without_optional_camera_or_gui_deps(monkeypatch):

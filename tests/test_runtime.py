@@ -323,6 +323,37 @@ def test_down_and_up_triggers_fire_once_on_edges(tmp_path):
     assert runtime.last_fired_gesture == "release"
 
 
+def test_release_trigger_arms_on_trigger_and_fires_on_release(tmp_path):
+    hid = FakeHID()
+    config_path = write_config(
+        tmp_path,
+        runtime_config(
+            rule(
+                "left_click",
+                "PINCH:down",
+                {"type": "click", "button": "left"},
+                release="PINCH:up",
+            ),
+        ),
+    )
+    runtime = GestureRuntime(config_path, hid)
+    runtime.load_config()
+
+    runtime.process_frame(landmarks(), 0.0)
+    runtime.process_frame(pinch_landmarks(), 0.1)
+    runtime.process_frame(pinch_landmarks(), 0.2)
+    assert hid.calls == []
+
+    runtime.process_frame(landmarks(), 0.3)
+    runtime.process_frame(landmarks(), 0.4)
+
+    assert hid.calls == [
+        ("click", "left", True),
+        ("click", "left", False),
+    ]
+    assert runtime.last_fired_gesture == "left_click"
+
+
 def test_hold_gesture_fires_after_hold_ms_and_not_before(tmp_path):
     hid = FakeHID()
     config_path = write_config(
@@ -354,6 +385,41 @@ def test_hold_gesture_fires_after_hold_ms_and_not_before(tmp_path):
         ("click", "left", True),
         ("click", "left", True),
     ]
+
+
+def test_tracking_lost_clears_primitives_and_releases_held_drag(tmp_path):
+    hid = FakeHID()
+    config_path = write_config(
+        tmp_path,
+        runtime_config(
+            rule(
+                "drag_start",
+                "PINCH:hold",
+                {"type": "mouse_down", "button": "left"},
+                hold_ms=200,
+            ),
+            rule(
+                "drag_release",
+                "PINCH:up",
+                {"type": "mouse_up", "button": "left"},
+            ),
+        ),
+    )
+    runtime = GestureRuntime(config_path, hid)
+    runtime.load_config()
+
+    runtime.process_frame(pinch_landmarks(), 1.0)
+    runtime.process_frame(pinch_landmarks(), 1.25)
+    assert hid.calls == [("click", "left", True)]
+
+    runtime.process_tracking_lost(1.30)
+
+    assert hid.calls == [
+        ("click", "left", True),
+        ("click", "left", False),
+    ]
+    assert runtime._previous_primitives == set()
+    assert runtime.rules[0].state == "IDLE"
 
 
 def test_sequence_fires_within_window_and_not_outside(tmp_path):

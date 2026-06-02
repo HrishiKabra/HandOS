@@ -83,15 +83,33 @@ def start(
                 click.echo(f"HUD disabled: {exc}", err=True)
                 hud = None
 
+        config_mtime = _config_mtime(resolved_config)
+        last_config_check = 0.0
         previous_timestamp: float | None = None
         fps = 0.0
         while True:
             frame, landmarks, timestamp = pipeline.get_frame()
+            if timestamp - last_config_check >= 1.0:
+                last_config_check = timestamp
+                try:
+                    config_mtime, runtime, tracker = _reload_if_config_changed(
+                        resolved_config,
+                        config_mtime,
+                        runtime,
+                        hid,
+                        tracker,
+                    )
+                except (GestureConfigError, click.ClickException, ValueError) as exc:
+                    click.echo(f"Config reload failed: {exc}", err=True)
+
             if previous_timestamp is not None and timestamp > previous_timestamp:
                 fps = 1.0 / (timestamp - previous_timestamp)
             previous_timestamp = timestamp
 
-            if landmarks is not None:
+            if landmarks is None:
+                runtime.process_tracking_lost(timestamp)
+                tracker.reset()
+            else:
                 runtime.process_frame(landmarks, timestamp)
                 if tracker.cursor_landmark != runtime.cursor_landmark:
                     tracker.set_cursor_landmark(runtime.cursor_landmark)
@@ -247,6 +265,31 @@ def _build_cursor_tracker(
     )
 
 
+def _config_mtime(config_path: Path) -> int:
+    try:
+        return config_path.stat().st_mtime_ns
+    except OSError as exc:
+        raise click.ClickException(f"could not stat config file: {config_path}") from exc
+
+
+def _reload_if_config_changed(
+    config_path: Path,
+    known_mtime: int,
+    runtime: GestureRuntime,
+    hid: VirtualHIDDevice,
+    tracker: CursorTracker,
+) -> tuple[int, GestureRuntime, CursorTracker]:
+    current_mtime = _config_mtime(config_path)
+    if current_mtime == known_mtime:
+        return known_mtime, runtime, tracker
+
+    settings = _load_settings(config_path)
+    candidate_runtime = GestureRuntime(str(config_path), hid)
+    candidate_runtime.load_config()
+    candidate_tracker = _build_cursor_tracker(hid, settings, candidate_runtime)
+    return current_mtime, candidate_runtime, candidate_tracker
+
+
 def _load_settings(config_path: Path) -> dict[str, Any]:
     try:
         raw_config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
@@ -296,8 +339,12 @@ def _format_trigger(rule: GestureRule) -> str:
     if rule.primitive is None:
         return "-"
     if rule.trigger_type == "active":
-        return rule.primitive
-    return f"{rule.primitive}:{rule.trigger_type}"
+        trigger = rule.primitive
+    else:
+        trigger = f"{rule.primitive}:{rule.trigger_type}"
+    if rule.release_primitive is not None and rule.release_type is not None:
+        return f"{trigger} -> {rule.release_primitive}:{rule.release_type}"
+    return trigger
 
 
 def _format_actions(rule: GestureRule) -> str:

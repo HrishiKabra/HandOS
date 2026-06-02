@@ -42,6 +42,15 @@ def test_kalman_reduces_still_segment_jitter_against_raw_points():
     assert math.isfinite(metrics["kalman"]["lag_rmse"])
 
 
+def test_default_benchmark_shows_kalman_jitter_and_lag_improvement_over_ema():
+    sequence = generate_synthetic_sequence()
+    outputs = run_filters(sequence)
+    metrics = compute_metrics(sequence, outputs)
+
+    assert metrics["kalman"]["jitter_rms"] < metrics["ema"]["jitter_rms"]
+    assert metrics["kalman"]["lag_rmse"] < metrics["ema"]["lag_rmse"]
+
+
 def test_truth_backed_jitter_metric_uses_still_segment_position_error():
     sequence = generate_synthetic_sequence(samples=90, seed=4)
     shifted = sequence.truth.copy()

@@ -13,8 +13,8 @@ dependencies = [
     "mediapipe>=0.10",
     "opencv-python>=4.8",
     "pyyaml>=6.0",
-    "pyobjc-framework-IOKit>=9.0",
-    "pyobjc-framework-Quartz>=9.0",
+    "pyobjc-framework-IOKit>=9.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=9.0; sys_platform == 'darwin'",
     "click>=8.0",
 ]
 

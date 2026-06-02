@@ -144,6 +144,8 @@ class GestureRule:
     trigger_type: str
     actions: tuple[GestureAction, ...]
     primitive: str | None = None
+    release_type: str | None = None
+    release_primitive: str | None = None
     sequence: tuple[str, ...] = ()
     cooldown_ms: int = DEFAULT_COOLDOWN_MS
     hold_ms: int = DEFAULT_HOLD_MS
@@ -151,6 +153,7 @@ class GestureRule:
     state: str = "IDLE"
     active_since: float | None = None
     hold_fired: bool = False
+    awaiting_release: bool = False
     cooldown_until: float = 0.0
 
     def has_action_type(self, action_type: str) -> bool:
@@ -163,6 +166,9 @@ class PrimitiveDetector:
     def __init__(self, settings: DetectorSettings | None = None) -> None:
         self.settings = settings or DetectorSettings()
         self._last_wrist: tuple[float, float, float] | None = None
+
+    def reset(self) -> None:
+        self._last_wrist = None
 
     def detect(self, landmarks: list[Any], timestamp: float) -> set[str]:
         points = self._coerce_landmarks(landmarks)
@@ -349,6 +355,18 @@ class GestureRuntime:
 
     def process_frame(self, landmarks: list[Any], timestamp: float) -> None:
         primitives = self.detector.detect(landmarks, timestamp)
+        self.process_primitives(primitives, timestamp)
+
+    def process_tracking_lost(self, timestamp: float) -> None:
+        self.detector.reset()
+        self.process_primitives(set(), timestamp)
+
+    def process_primitives(self, primitives: set[str], timestamp: float) -> None:
+        invalid = primitives - PRIMITIVE_NAMES
+        if invalid:
+            names = ", ".join(sorted(invalid))
+            raise ValueError(f"unknown primitive detections: {names}")
+
         self._record_activations(primitives, timestamp)
 
         for gesture in self.rules:
@@ -397,6 +415,8 @@ class GestureRuntime:
         primitive = gesture.primitive
         if primitive is None:
             return False
+        if gesture.release_primitive is not None:
+            return self._release_rule_matches(gesture, primitives)
 
         is_active = primitive in primitives
         was_active = primitive in self._previous_primitives
@@ -412,6 +432,54 @@ class GestureRuntime:
 
         gesture.state = "CONFIRMED" if is_active else "IDLE"
         return is_active
+
+    def _release_rule_matches(
+        self,
+        gesture: GestureRule,
+        primitives: set[str],
+    ) -> bool:
+        primitive = gesture.primitive
+        release_primitive = gesture.release_primitive
+        release_type = gesture.release_type
+        if primitive is None or release_primitive is None or release_type is None:
+            return False
+
+        if not gesture.awaiting_release and self._primitive_event_matches(
+            gesture.trigger_type,
+            primitive,
+            primitives,
+        ):
+            gesture.awaiting_release = True
+            gesture.state = "DETECTING"
+            return False
+
+        if not gesture.awaiting_release:
+            gesture.state = "IDLE"
+            return False
+
+        if self._primitive_event_matches(release_type, release_primitive, primitives):
+            gesture.awaiting_release = False
+            gesture.state = "CONFIRMED"
+            return True
+
+        gesture.state = "DETECTING"
+        return False
+
+    def _primitive_event_matches(
+        self,
+        trigger_type: str,
+        primitive: str,
+        primitives: set[str],
+    ) -> bool:
+        is_active = primitive in primitives
+        was_active = primitive in self._previous_primitives
+        if trigger_type == "down":
+            return is_active and not was_active
+        if trigger_type == "up":
+            return not is_active and was_active
+        if trigger_type == "active":
+            return is_active
+        raise GestureConfigError(f"release rules do not support {trigger_type} triggers")
 
     def _hold_matches(
         self,
@@ -465,12 +533,24 @@ class GestureRuntime:
     def _dispatch_rule(self, gesture: GestureRule, timestamp: float) -> None:
         for action in gesture.actions:
             self._dispatch_action(action)
+        if gesture.trigger_type == "hold" and gesture.primitive and gesture.has_action_type(
+            "mouse_down",
+        ):
+            self._cancel_waiting_releases(gesture.primitive, gesture)
         gesture.cooldown_until = timestamp + gesture.cooldown_ms / 1000.0
         if gesture.cooldown_ms > 0:
             gesture.state = "COOLDOWN"
         self.last_fired_gesture = gesture.name
         if gesture.trigger_type == "sequence":
             self._activation_history = []
+
+    def _cancel_waiting_releases(self, primitive: str, source: GestureRule) -> None:
+        for rule in self.rules:
+            if rule is source:
+                continue
+            if rule.release_primitive == primitive and rule.awaiting_release:
+                rule.awaiting_release = False
+                rule.state = "IDLE"
 
     def _dispatch_action(self, action: GestureAction) -> None:
         if action.type == "click":
@@ -650,6 +730,12 @@ class _ConfigParser:
                     f"{rule_path}.sequence_window_ms",
                 ),
             )
+            release_type, release_primitive = self._parse_release(
+                data.get("release"),
+                rule_path,
+                trigger_type,
+                primitive,
+            )
             actions = self._parse_actions(data, rule_path)
             rules.append(
                 GestureRule(
@@ -657,6 +743,8 @@ class _ConfigParser:
                     modes=frozenset(self._parse_rule_modes(data, rule_path)),
                     trigger_type=trigger_type,
                     primitive=primitive,
+                    release_type=release_type,
+                    release_primitive=release_primitive,
                     sequence=sequence,
                     actions=actions,
                     cooldown_ms=self._non_negative_int(
@@ -704,6 +792,36 @@ class _ConfigParser:
             return "sequence", None, primitives, default_sequence_window_ms
 
         raise GestureConfigError(f"{rule_path}.trigger must be a string or sequence mapping")
+
+    def _parse_release(
+        self,
+        raw_release: Any,
+        rule_path: str,
+        trigger_type: str,
+        trigger_primitive: str | None,
+    ) -> tuple[str | None, str | None]:
+        if raw_release is None:
+            return None, None
+        if trigger_type == "sequence" or trigger_primitive is None:
+            raise GestureConfigError(f"{rule_path}.release cannot be used with sequences")
+        if trigger_type == "hold":
+            raise GestureConfigError(f"{rule_path}.release cannot be used with hold triggers")
+
+        if not isinstance(raw_release, str):
+            raise GestureConfigError(f"{rule_path}.release must be a trigger string")
+
+        release_primitive, release_suffix = self._parse_trigger_string(
+            raw_release,
+            f"{rule_path}.release",
+        )
+        release_type = release_suffix or "up"
+        if release_type != "up":
+            raise GestureConfigError(f"{rule_path}.release must use an :up trigger")
+        if release_primitive != trigger_primitive:
+            raise GestureConfigError(
+                f"{rule_path}.release must use the same primitive as trigger",
+            )
+        return release_type, release_primitive
 
     def _parse_sequence_primitives(
         self,

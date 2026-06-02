@@ -7,7 +7,6 @@ import json
 import math
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 
 from handos.kalman import FingertipKalman
@@ -18,6 +17,7 @@ from handos.kalman import FingertipKalman
 BENCHMARK_PROCESS_NOISE = 5.0
 BENCHMARK_MEASUREMENT_NOISE = 0.001
 BENCHMARK_DEAD_ZONE_THRESHOLD = 0.001
+BENCHMARK_EMA_ALPHA = 0.85
 
 
 @dataclass(frozen=True)
@@ -111,7 +111,7 @@ def generate_synthetic_sequence(samples: int = 180, seed: int = 3) -> SequenceDa
     )
 
 
-def ema_filter(points: np.ndarray, alpha: float = 0.25) -> np.ndarray:
+def ema_filter(points: np.ndarray, alpha: float = BENCHMARK_EMA_ALPHA) -> np.ndarray:
     points = _validate_points("points", points)
     alpha = _validate_alpha(alpha)
 
@@ -207,6 +207,8 @@ def plot_results(
     output_path: str | Path | None = None,
     show: bool = True,
 ) -> None:
+    import matplotlib.pyplot as plt
+
     fig, axis = plt.subplots(figsize=(7, 5))
 
     if sequence.truth is not None:
@@ -380,7 +382,8 @@ def main(argv: list[str] | None = None) -> int:
     outputs = run_filters(sequence)
     metrics = compute_metrics(sequence, outputs)
     print_metrics(metrics)
-    plot_results(sequence, outputs, output_path=args.output, show=not args.no_show)
+    if args.output is not None or not args.no_show:
+        plot_results(sequence, outputs, output_path=args.output, show=not args.no_show)
     return 0
 
 

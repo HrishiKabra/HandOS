@@ -86,6 +86,9 @@ class CursorTracker:
         self.active = next_active
         self._reset_tracking()
 
+    def reset(self) -> None:
+        self._reset_tracking()
+
     def _reset_tracking(self) -> None:
         self._previous_screen_position = None
         self._kalman.reset()
