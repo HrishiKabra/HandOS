@@ -101,3 +101,18 @@ def test_filter_does_not_snap_directly_to_noisy_measurement():
 
     assert 0.50 < estimate[0] < 0.80
     assert estimate[1] == pytest.approx(0.50)
+
+
+def test_zero_noise_configuration_remains_numerically_stable():
+    kalman = FingertipKalman(
+        process_noise=0.0,
+        measurement_noise=0.0,
+        dt=1 / 30,
+        dead_zone_threshold=0.0,
+    )
+
+    estimate = (0.0, 0.0)
+    for frame in range(8):
+        estimate = kalman.update(0.5, 0.5, timestamp=frame / 30)
+
+    assert estimate == pytest.approx((0.5, 0.5))

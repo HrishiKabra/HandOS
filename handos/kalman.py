@@ -4,6 +4,8 @@ import math
 
 import numpy as np
 
+MIN_COVARIANCE = 1e-9
+
 
 class FingertipKalman:
     """Four-state fingertip Kalman filter for normalized camera coordinates."""
@@ -79,17 +81,19 @@ class FingertipKalman:
             self._observation_matrix
             @ predicted_covariance
             @ self._observation_matrix.T
-            + self._measurement_covariance()
         )
-        kalman_gain = (
-            predicted_covariance
-            @ self._observation_matrix.T
-            @ np.linalg.inv(innovation_covariance)
-        )
+        measurement_covariance = self._measurement_covariance()
+        innovation_covariance = innovation_covariance + measurement_covariance
+        kalman_gain = np.linalg.solve(
+            innovation_covariance,
+            (predicted_covariance @ self._observation_matrix.T).T,
+        ).T
+        residual_update = self._identity - kalman_gain @ self._observation_matrix
         self._state = predicted_state + kalman_gain @ innovation
         self._covariance = (
-            self._identity - kalman_gain @ self._observation_matrix
-        ) @ predicted_covariance
+            residual_update @ predicted_covariance @ residual_update.T
+            + kalman_gain @ measurement_covariance @ kalman_gain.T
+        )
         return self.predict()
 
     def predict(self) -> tuple[float, float]:
@@ -135,7 +139,11 @@ class FingertipKalman:
 
     def _measurement_covariance(self) -> np.ndarray:
         self._measurement_noise_scale = 1.0
-        return np.eye(2) * self.measurement_noise * self._measurement_noise_scale
+        variance = max(
+            self.measurement_noise * self._measurement_noise_scale,
+            MIN_COVARIANCE,
+        )
+        return np.eye(2) * variance
 
     @staticmethod
     def _validate_finite(name: str, value: float) -> float:
