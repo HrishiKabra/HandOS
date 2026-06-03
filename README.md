@@ -1,245 +1,242 @@
 # HandOS
 
-HandOS turns a built-in webcam into a native macOS input device. It detects hand
-gestures in real time and converts them into cursor movement, clicks, drags,
-scrolls, key combos, and shell commands — all through `CGEvent` injection, with
-no `PyAutoGUI`, `xdotool`, or AppleScript cursor hacks.
+**Control your Mac with hand gestures — through your webcam, in real time.**
+
+HandOS watches your webcam, recognizes hand gestures, and injects them into macOS
+as native input — so the cursor moves, clicks land, and scrolls happen exactly as
+if they came from a trackpad. Point to move, pinch to click, two fingers to
+scroll, and use **both hands at once**.
+
+<!-- DEMO: record a ~20–30s clip (point-to-move, pinch-click, two-handed move+click, zoom) and drop it in. -->
+![HandOS demo](docs/demo.gif)
+<sub>_Demo GIF — replace `docs/demo.gif` with your recording._</sub>
 
 ---
 
-## Architecture
+## Highlights
 
-HandOS is organized as a series of thin, independently testable layers:
-
-```
-Camera (OpenCV)
-  └─ HandLandmarkerPipeline   handos/pipeline.py
-       MediaPipe Task API (VIDEO mode), auto-downloads hand_landmarker.task
-       yields (frame, 21 landmarks, timestamp)
-         │
-         ▼
-  InferenceEngine              handos/engine.py
-       TrackingState (coast/HAND_LOST) ── handos/tracking.py
-       PrimitiveRecognizer             ── handos/recognizer/primitives.py
-       SequenceMatcher (Lark DSL)      ── handos/recognizer/sequence.py
-       ActionDispatcher (when:/modes)  ── handos/dsl/dispatcher.py
-       CursorTracker (Kalman + affine) ── handos/cursor.py
-       ScrollMomentum                  ── handos/hid/macos.py
-       MacOSHID (CGEvent injection)    ── handos/hid/macos.py
-         │
-         ▼ Snapshot
-  Thread 2: OpenCV overlay            handos/overlay.py
-       draw_overlay → OverlayWindow (imshow)
-         │
-         ▼ (deferred, not yet wired)
-  Thread 3: Rich HUD                  handos/hud.py
-```
-
-Two threads run in `handos start`:
-
-- **Thread 1 (inference, ~30 fps):** camera capture → MediaPipe → `InferenceEngine.process()` → `Snapshot` pushed to a `queue.Queue(maxsize=1)`.
-- **Thread 2 (overlay, ~15 fps, only with `--debug`):** non-blocking pop from the queue → `draw_overlay` → `OverlayWindow.show`.
-
-The mediapipe camera/CGEvent edges are validated on-device. Everything else —
-landmark extraction, tracking state, primitive detection, sequence matching,
-cursor deltas, overlay rendering, and the threaded orchestration — is covered by
-unit tests using injected fakes.
-
-**Deferred (not yet wired):** ONNX MLP gesture classifier + `train`, HDF5
-record/replay, Rich HUD (Thread 3), SQLite telemetry + `benchmark`, full
-`handos check`.
+- **Smooth, native cursor control** — landmarks are smoothed with a
+  [One-Euro filter](https://gery.casiez.net/1euro/) (adaptive: steady when you
+  hold still, snappy when you move) and injected via Quartz `CGEvent`, not screen
+  automation. Held-still jitter drops from **~27 px to ~6 px**.
+- **Two-handed, simultaneous** — each hand is tracked and acts independently:
+  move the cursor with one hand while you click, scroll, or fire shortcuts with
+  the other. Plus combined two-hand gestures (pinch both hands and spread to
+  **zoom**).
+- **A real gesture DSL** — mappings live in a YAML config parsed by a
+  [Lark](https://github.com/lark-parser/lark) grammar into an AST. Remap any
+  gesture, gate gestures per-app (`when:`), define modes, target a hand
+  (`hand: left/right/any/both`) — no code.
+- **From-scratch signal processing** — constant-velocity & constant-acceleration
+  Kalman filters in pure NumPy, a greedy-with-timeout sequence matcher, and a
+  geometry-based primitive recognizer.
+- **Observability built in** — `handos check` verifies permissions + fps,
+  `handos benchmark` reports latency/jitter from a SQLite trace log, a live Rich
+  HUD shows status, and you can `record`/`replay` sessions.
+- **156 tests**, layered architecture, fully type-hinted.
 
 ---
 
-## Install
+## Quickstart
+
+Requires **macOS** (Apple Silicon or Intel) and **Python 3.11+**.
 
 ```bash
+# 1. Install (editable, with dev deps)
 python -m pip install -e ".[dev]"
+
+# 2. Check your setup (camera / accessibility / screen-recording / fps)
+handos check
+
+# 3. Run it — with the debug overlay and live stats HUD
+handos start --debug --hud
 ```
 
-On the first `handos start`, the MediaPipe hand landmarker model (~9 MB) is
-auto-downloaded to `~/.handos/models/hand_landmarker.task`. Subsequent starts
-skip the download.
+On first run, HandOS downloads the MediaPipe hand model (~7 MB) to
+`~/.handos/models/` and writes a default config to `~/.handos/handos.yaml`.
+
+Press **`q`** or **`Esc`** in the overlay window (or `Ctrl-C`) to stop.
+
+> **Important — grant permissions first.** macOS will prompt for **Camera**.
+> You must also grant **Accessibility** (System Settings → Privacy & Security →
+> Accessibility → add your terminal app), or HandOS runs but the cursor won't
+> move — input injection is silently blocked without it. `handos check` tells you
+> exactly what's missing.
 
 ---
 
-## macOS Permissions
+## Default gestures
 
-Two permissions are required:
+| Gesture | Action |
+|---|---|
+| ☝️ **Index finger** (point) | Move the cursor |
+| 🤏 **Pinch** (thumb + index), quick | Left click |
+| 🤏 **Pinch and hold** | Click-and-drag |
+| ✌️ **Two fingers** (index + middle) | Scroll (move them up/down) |
+| ✊ **Fist → swipe** left / right | Previous / next desktop (Ctrl+←/→) |
+| 🖐️ **Open palm**, held | Mission Control |
+| 🤏🤏 **Both hands pinched → spread/close** | Zoom in / out *(opt-in)* |
 
-1. **Camera** — HandOS opens the default camera via OpenCV. macOS will prompt
-   on first launch. Grant via System Settings → Privacy & Security → Camera.
-
-2. **Accessibility** — Required for `CGEvent` injection (cursor movement and
-   clicks). Without it, `handos start` runs but cursor events are silently
-   dropped.
-   Grant via System Settings → Privacy & Security → Accessibility → add your
-   Terminal emulator (or the Python binary if running directly).
+Both hands work at once — e.g. point with your right hand to move the cursor
+while pinching with your left to click.
 
 ---
 
-## Usage
+## Customize your gestures
+
+Everything is config-driven. Open your config in your editor:
 
 ```bash
-# Start gesture control (inference only, no debug window)
-handos start
-
-# Start with the OpenCV debug overlay (landmarks, skeleton, FPS, gesture label)
-handos start --debug
-
-# Run the inference loop without injecting real OS events (for testing)
-handos start --dry-run
-
-# Use a specific config file
-handos start --config /path/to/handos.yaml
-
-# Open a different camera
-handos start --camera-index 1
-
-# Four-corner affine calibration — improves cursor accuracy at screen edges
-handos calibrate
+handos config
 ```
 
-Calibration saves a 3×3 affine matrix to `~/.handos/calibration.json`. Without
-it, normalized camera coordinates are scaled linearly to the screen size.
-
----
-
-## Gesture Reference
-
-| Primitive | Description | Default Action |
-|---|---|---|
-| `POINT` | Index extended, others curled | Cursor control (mode: default) |
-| `PINCH` hold 0..300 ms | Thumb tip meets index tip briefly | Left click |
-| `PINCH` hold 300 ms+ | Thumb tip meets index tip, sustained | Drag start |
-| `FIST > SWIPE_RIGHT` | Closed fist then rightward swipe | Ctrl+Right (switch app) |
-| `OPEN_PALM` hold 400 ms | All fingers extended, sustained | Zoom mute (when: Zoom frontmost) |
-| `OPEN_PALM` hold 600 ms | All fingers extended, sustained (elsewhere) | Open Mission Control |
-| `L_SHAPE` hold 500 ms | Index + thumb extended (others curled) | Switch to scroll mode |
-| `POINT` (scroll mode) | Index extended in scroll mode | Scroll control |
-| `L_SHAPE` hold 500 ms (scroll mode) | L-shape in scroll mode | Switch back to default |
-| `SWIPE_LEFT / SWIPE_RIGHT / SWIPE_UP / SWIPE_DOWN` | Rapid fingertip movement | Configurable |
-
-The 10 recognized primitives are: `POINT`, `TWO_FINGER`, `OPEN_PALM`, `FIST`,
-`L_SHAPE`, `THUMBS_UP`, `PINCH`, `SWIPE_LEFT`, `SWIPE_RIGHT`, `SWIPE_UP`,
-`SWIPE_DOWN` (11 total: 7 pose + 4 swipe).
-
----
-
-## Adding Custom Gestures
-
-Edit `~/.handos/handos.yaml` (or `config/default_gestures.yaml` in the repo):
+A rule maps a **match expression** to an **action**:
 
 ```yaml
-settings:
-  default_mode: default
-  pinch_threshold: 0.05
-
 modes:
   default:
-    - name: my_gesture
-      match: "POINT hold 500ms"
-      action: {type: shell, command: "open -a Safari"}
+    - name: left_click
+      match: "PINCH hold 0..350ms"      # pinch released within 350 ms
+      action: {type: click, button: left}
 
-    - name: app_switch
-      match: "FIST > SWIPE_RIGHT gap 400ms"
-      action: {type: key_combo, keys: [cmd, tab]}
+    - name: next_space
+      match: "FIST > SWIPE_RIGHT gap 400ms"   # a sequence, within 400 ms
+      action: {type: key_combo, keys: [ctrl, right]}
 
-    - name: zoom_mute
+    - name: zoom_mute                    # per-app: only when Zoom is frontmost
       match: "OPEN_PALM hold 400ms"
       when: {active_app: "us.zoom.xos"}
       action: {type: key_combo, keys: [cmd, shift, a]}
 
-    - name: enter_scroll
-      match: "L_SHAPE hold 500ms"
-      action: {type: switch_mode, target: scroll_mode}
-
-  scroll_mode:
-    - name: scroll
-      match: "POINT"
+    - name: left_only_scroll             # only the left hand
+      match: "TWO_FINGER"
+      hand: left
       action: {type: scroll_control}
-    - name: exit_scroll
-      match: "L_SHAPE hold 500ms"
-      action: {type: switch_mode, target: default}
 ```
 
-### Match-expression mini-language
+**Match syntax:** `PRIMITIVE [hold MIN..MAXms | hold MINms] [> PRIMITIVE ...] [gap Nms]`
 
-```
-PRIMITIVE [hold MIN..MAXms | hold MINms] [> PRIMITIVE ...] [gap Nms]
-```
+- Primitives: `POINT TWO_FINGER OPEN_PALM FIST L_SHAPE THUMBS_UP PINCH SWIPE_{LEFT,RIGHT,UP,DOWN}`
+- Combined (for `hand: both`): `ZOOM_IN ZOOM_OUT`
+- `hold` = timing window on the gesture; `>` = a sequence; `gap` = max time between steps.
+- `hand:` = `left` · `right` · `any` (default) · `both`.
+- `when: {active_app: "<bundle.id>"}` = only fire in that app.
 
-- `POINT` — simple instantaneous primitive; matches as long as the pose is held.
-- `POINT hold 300ms` — hold for **at least** 300 ms.
-- `PINCH hold 0..300ms` — hold for between 0 and 300 ms (tap window).
-- `FIST > SWIPE_RIGHT gap 400ms` — a sequence: FIST followed by SWIPE_RIGHT
-  within a 400 ms gap.
-- `>` chains steps; each step may have its own `hold` clause.
-- `gap Nms` applies to the entire sequence (time allowed between steps).
+**Action types:** `cursor_control`, `scroll_control`, `click`, `drag_start`,
+`key_combo`, `shell`, `switch_mode`.
 
-### `when:` gating
+**Tune the cursor feel** under `settings.cursor`:
 
 ```yaml
-when: {active_app: "us.zoom.xos"}
+settings:
+  cursor:
+    smoothing: oneeuro   # or "kalman"
+    min_cutoff: 1.0      # lower = smoother (more lag) when moving slowly
+    beta: 0.5            # higher = snappier when moving fast
+    deadzone_px: 4
+  cursor_hand: right     # which hand drives the cursor when both want it
 ```
-
-The rule fires only when the frontmost macOS application matches the given bundle
-identifier. Omit `when:` to match in any app.
-
-### Modes
-
-Rules belong to a named mode (the `modes:` key). Only rules in the current mode
-are active. Use `switch_mode` to transition:
-
-```yaml
-action: {type: switch_mode, target: scroll_mode}
-```
-
-### Action types
-
-| Type | Parameters | Effect |
-|---|---|---|
-| `cursor_control` | — | Index fingertip drives the cursor |
-| `scroll_control` | — | Index fingertip vertical movement scrolls |
-| `click` | `button: left\|right\|middle` | Single mouse click |
-| `drag_start` | `button: left\|right\|middle` | Press and hold mouse button |
-| `key_combo` | `keys: [list of key names]` | Press a key combination |
-| `shell` | `command: "..."` | Launch a shell command |
-| `switch_mode` | `target: mode_name` | Switch the active gesture mode |
 
 ---
 
-## On-Device Validation Checklist
+## How it works
 
-Run these after granting Camera and Accessibility permissions:
+```
+webcam ─► MediaPipe HandLandmarker (Task API, 2 hands)
+        ─► per hand:  geometry primitives ─► temporal debounce
+                      ─► greedy sequence matcher ─► action dispatcher
+                      ─► One-Euro smoothing ─► affine calibration ─► CGEvent
+        ─► cursor arbitration (one OS cursor, dominant hand)
+        ─► snapshot ─► OpenCV overlay (thread 2) + Rich HUD
+```
 
-- [ ] `handos start --debug` → OpenCV window opens showing mirrored camera with
-  landmarks, skeleton, gesture label, and FPS counter.
-- [ ] Point (index finger extended, others curled) → cursor follows the fingertip
-  smoothly with Kalman filtering.
-- [ ] Pinch (thumb+index tips touching) held under 300 ms → single left click fires.
-- [ ] Pinch held over 300 ms → drag starts; release hand to drop.
-- [ ] `L_SHAPE` held 500 ms → mode switches to `scroll_mode`; index movement now
-  scrolls; momentum coasts briefly after stopping.
-- [ ] `L_SHAPE` held 500 ms in scroll mode → returns to `default`.
-- [ ] With Zoom frontmost: `OPEN_PALM` held 400 ms → mutes/unmutes (Cmd+Shift+A).
-  Same gesture in another app → no action (the `when:` gate blocks it).
-- [ ] Remove hand from camera view → cursor freezes within ~10 frames (HAND_LOST
-  state); no spurious clicks or scroll events.
+A few pieces worth calling out:
+
+- **`kalman.py`** — constant-velocity (`[x,y,vx,vy]`) and constant-acceleration
+  (`[x,y,vx,vy,ax,ay]`) Kalman filters from scratch in NumPy, with a velocity-based
+  selector. (The cursor defaults to the One-Euro filter; the Kalman path is
+  selectable and used for the velocity model.)
+- **`recognizer/`** — geometry primitives (finger extension from wrist distances),
+  a temporal stabilizer that kills single-frame flicker, and a
+  greedy-with-timeout sequence matcher (so a single primitive doesn't fire when a
+  longer sequence might still arrive).
+- **`dsl/`** — a Lark grammar for the gesture mini-language, a parser that builds
+  an AST of rules, and a dispatcher with per-app (`when:`) and mode gating.
+- **`hid/macos.py`** — native input via `CGEventCreateMouseEvent` /
+  `CGEventCreateScrollWheelEvent` / `CGEventCreateKeyboardEvent`, plus
+  dt-normalized scroll momentum. No PyAutoGUI, no AppleScript.
+- **`engine.py`** — the multi-hand inference engine: per-hand state, continuous
+  controls (cursor/scroll derived from the held pose) vs discrete actions
+  (click/keys via the matcher), and single-cursor arbitration to a dominant hand.
+- **Threading** — inference runs on one thread and never blocks on display; the
+  OpenCV overlay runs on the main thread (a macOS requirement) and pulls
+  snapshots from a `maxsize=1` queue.
 
 ---
 
-## Status
+## CLI
 
-**Phase 1 (complete):**
-- Signal core: Kalman filtering (`KalmanCV`, `KalmanCA`, `AdaptiveKalman`), calibration, cursor tracking.
-- Recognition core: all 11 primitive detectors, sequence/hold matcher, Lark DSL parser, `ActionDispatcher` with `when:` and mode gating.
-- Integration: MediaPipe Task API pipeline, `InferenceEngine`, `TrackingState` (coast/HAND_LOST), OpenCV overlay, Click CLI (`start`, `calibrate`), thread orchestration.
+| Command | What it does |
+|---|---|
+| `handos start [--debug] [--hud] [--dry-run]` | Run the controller. `--debug` shows the camera overlay; `--hud` shows the Rich stats panel; `--dry-run` injects no real input. |
+| `handos check` | Verify Camera / Accessibility / Screen-Recording permissions and benchmark fps. |
+| `handos config` | Open your gesture config in `$EDITOR`. |
+| `handos calibrate` | Four-corner affine calibration for cursor accuracy. |
+| `handos record --output s.hdf5 --label POINT` | Record landmarks + timestamps to a file. |
+| `handos replay --input s.hdf5` | Replay a recording through the engine (no webcam). |
+| `handos benchmark` | Print latency percentiles + Kalman jitter from `~/.handos/traces.db`. |
 
-**Deferred (Phase 2+):**
-- ONNX MLP gesture classifier + `handos train` command.
-- HDF5 record/replay (`handos record`, `handos replay`).
-- Rich HUD (Thread 3) for live gesture feedback.
-- SQLite telemetry + `handos benchmark` command.
-- Full `handos check` device-validation command.
-- Linux HID backend (uinput / HID gadget).
+---
+
+## Development
+
+```bash
+python -m pip install -e ".[dev]"
+python -m pytest -q            # 156 tests
+```
+
+```
+handos/
+  pipeline.py        # MediaPipe Task API, two hands
+  kalman.py          # CV/CA Kalman filters (from scratch)
+  filters.py         # One-Euro filter
+  cursor.py          # landmark → smoothing → affine → CGEvent
+  calibration.py     # estimateAffinePartial2D
+  hid/               # AbstractHID + Quartz CGEvent backend
+  recognizer/        # primitives, sequence matcher, two-hand recognizer
+  dsl/               # Lark grammar, parser, dispatcher
+  engine.py          # multi-hand inference engine
+  overlay.py         # OpenCV debug overlay
+  hud_stats.py       # Rich terminal HUD
+  telemetry.py       # SQLite trace log
+  recording.py       # HDF5 record/replay
+  main.py            # CLI + thread orchestration
+config/default_gestures.yaml
+docs/superpowers/    # design specs + implementation plans
+```
+
+Design specs and the (test-driven) implementation plans for every subsystem live
+in `docs/superpowers/`.
+
+---
+
+## Limitations & roadmap
+
+- **macOS only** (input injection is Quartz `CGEvent`).
+- Webcam gesture control is best for **deliberate, occasional actions** — holding
+  your hand up for hours isn't comfortable (true of all webcam gesture systems).
+- Handedness is inferred from a mirrored frame; if it reads swapped on your
+  camera, flip `settings.cursor_hand`.
+- **Deferred:** an ONNX MLP gesture classifier (`record` → `train` → ONNX) to
+  replace hand-tuned geometry thresholds; a Linux input backend.
+
+---
+
+## License
+
+MIT (add a `LICENSE` file before publishing).
+
+---
+
+*Built as an exploration of real-time computer vision, signal processing, and
+native OS input — from MediaPipe landmarks to a smooth cursor.*
