@@ -23,8 +23,16 @@ def _default_shell_runner(command) -> None:
         subprocess.Popen(list(command))
 
 
+_CONTROL_DIRECTIVES = {
+    "cursor_control": "cursor",
+    "scroll_control": "scroll",
+    "drag_start": "drag",
+}
+
+
 class ActionDispatcher:
-    """Applies when:/mode gating and drives the HID for a matched rule."""
+    """Applies effect actions and `when` gating; returns a control directive for
+    continuous-control actions. The engine owns per-hand control/drag state."""
 
     def __init__(
         self,
@@ -36,55 +44,30 @@ class ActionDispatcher:
     ) -> None:
         self.hid = hid
         self.current_mode = mode
-        self.control: str | None = None
-        self._drag_button: str | None = None
         self._active_app = active_app
         self._shell_runner = shell_runner
 
-    def dispatch(self, rule: GestureRule) -> bool:
-        if rule.mode != self.current_mode:
-            return False
+    def dispatch(self, rule: GestureRule) -> str | None:
         if rule.when and rule.when.active_app is not None:
             if self._active_app() != rule.when.active_app:
-                return False
-        self._apply(rule.action.type, rule.action.params)
-        return True
-
-    def release_drag(self) -> None:
-        """Release a held drag button. Idempotent; safe to call every frame.
-
-        The inference loop (Plan 3) calls this when the drag's held primitive is
-        released; it is also called defensively before any non-drag action."""
-        if self._drag_button is not None:
-            self.hid.click(self._drag_button, False)
-            self._drag_button = None
-            if self.control == "drag":
-                self.control = None
-
-    def _apply(self, atype: str, params: dict) -> None:
-        # Any action other than continuing a drag ends an in-progress drag, so a
-        # held mouse button is never left depressed.
-        if atype != "drag_start":
-            self.release_drag()
-        if atype == "cursor_control":
-            self.control = "cursor"
-        elif atype == "scroll_control":
-            self.control = "scroll"
-        elif atype == "click":
+                return None
+        atype = rule.action.type
+        if atype in _CONTROL_DIRECTIVES:
+            return _CONTROL_DIRECTIVES[atype]
+        params = rule.action.params
+        if atype == "click":
             button = params.get("button", "left")
             self.hid.click(button, True)
             self.hid.click(button, False)
-        elif atype == "drag_start":
-            button = params.get("button", "left")
-            self.control = "drag"
-            self._drag_button = button
-            self.hid.click(button, True)
         elif atype == "key_combo":
             self.hid.key_combo(params["keys"])
         elif atype == "switch_mode":
             self.current_mode = params["target"]
-            self.control = None
         elif atype == "shell":
             self._shell_runner(params["command"])
         else:
             raise ValueError(f"unhandled action type: {atype}")
+        return None
+
+
+__all__ = ["ActionDispatcher"]
