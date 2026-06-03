@@ -53,6 +53,23 @@ def test_cursor_deadzone_suppresses_microjitter():
     assert after == before
 
 
+def test_cursor_clamps_to_screen_bounds():
+    # estimateAffinePartial2D is uniform-scale; an aspect-mismatched mapping
+    # can push the point off-screen. The tracker must clamp to [0,w]x[0,h].
+    hid = MacOSHID(dry_run=True)
+    big = np.array([[4000.0, 0.0, 0.0], [0.0, 800.0, 0.0]])
+    tracker = CursorTracker(
+        hid, big, screen_size=(1000, 800),
+        deadzone_px=0.0, measurement_noise=0.0001,
+    )
+    for i in range(15):
+        tracker.update(_hand((0.2 + 0.02 * i, 0.5)), dt=1 / 30)
+    moves = [e for e in hid.events if e[0] == "move"]
+    assert moves
+    assert all(0.0 <= e[1] <= 1000.0 for e in moves)
+    assert all(0.0 <= e[2] <= 800.0 for e in moves)
+
+
 def test_cursor_inactive_does_not_move():
     hid = MacOSHID(dry_run=True)
     tracker = CursorTracker(

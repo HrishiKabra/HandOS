@@ -1198,10 +1198,15 @@ class CursorTracker:
         return screen
 
     def _to_screen(self, normalized) -> tuple[float, float]:
-        if self.matrix is not None:
-            return apply_affine(self.matrix, normalized)
         w, h = self.screen_size
-        return (float(normalized[0]) * w, float(normalized[1]) * h)
+        if self.matrix is not None:
+            sx, sy = apply_affine(self.matrix, normalized)
+        else:
+            sx, sy = float(normalized[0]) * w, float(normalized[1]) * h
+        # Never command the cursor off-display. estimateAffinePartial2D is a
+        # similarity transform (uniform scale), so an aspect-mismatched
+        # calibration can push the mapped point past an edge; clamp it.
+        return (min(max(sx, 0.0), float(w)), min(max(sy, 0.0), float(h)))
 
 
 __all__ = ["CursorTracker"]
