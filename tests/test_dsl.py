@@ -36,3 +36,64 @@ def test_sequence_with_gap():
 def test_bad_expression_raises():
     with pytest.raises(GestureSyntaxError):
         parse_match_expression("PINCH foo")
+
+
+from handos.dsl.parser import parse_config
+from handos.dsl.nodes import GestureRule
+
+_CONFIG = {
+    "settings": {"default_mode": "default"},
+    "modes": {
+        "default": [
+            {"match": "POINT", "action": {"type": "cursor_control"}},
+            {"match": "PINCH hold 0..300ms", "action": {"type": "click", "button": "left"}},
+            {
+                "match": "OPEN_PALM hold 400ms",
+                "when": {"active_app": "us.zoom.xos"},
+                "action": {"type": "key_combo", "keys": ["cmd", "shift", "a"]},
+            },
+            {"match": "L_SHAPE hold 500ms", "action": {"type": "switch_mode", "target": "scroll"}},
+        ],
+        "scroll": [
+            {"match": "POINT", "action": {"type": "scroll_control"}},
+        ],
+    },
+}
+
+
+def test_parse_config_builds_rules():
+    cfg = parse_config(_CONFIG)
+    assert cfg.default_mode == "default"
+    assert len(cfg.rules) == 5
+    assert all(isinstance(r, GestureRule) for r in cfg.rules)
+
+
+def test_parse_config_when_clause():
+    cfg = parse_config(_CONFIG)
+    zoom = [r for r in cfg.rules if r.when and r.when.active_app == "us.zoom.xos"]
+    assert len(zoom) == 1
+    assert zoom[0].action.type == "key_combo"
+    assert zoom[0].action.params["keys"] == ["cmd", "shift", "a"]
+
+
+def test_parse_config_modes_assigned():
+    cfg = parse_config(_CONFIG)
+    scroll_rules = [r for r in cfg.rules if r.mode == "scroll"]
+    assert len(scroll_rules) == 1
+    assert scroll_rules[0].action.type == "scroll_control"
+
+
+def test_parse_config_rejects_unknown_action():
+    bad = {"modes": {"default": [{"match": "POINT", "action": {"type": "nope"}}]}}
+    with pytest.raises(GestureSyntaxError):
+        parse_config(bad)
+
+
+def test_parse_config_rejects_switch_to_unknown_mode():
+    bad = {
+        "modes": {"default": [
+            {"match": "POINT", "action": {"type": "switch_mode", "target": "ghost"}},
+        ]},
+    }
+    with pytest.raises(GestureSyntaxError):
+        parse_config(bad)
