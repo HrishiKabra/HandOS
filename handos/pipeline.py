@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -13,17 +14,40 @@ class PipelineError(RuntimeError):
     """Raised when the camera or hand-tracking pipeline cannot continue."""
 
 
-def extract_landmarks(result: Any) -> list[Any] | None:
-    """Pull the first hand's 21 landmarks from a HandLandmarkerResult."""
+@dataclass
+class HandFrame:
+    handedness: str          # "left" or "right" (user-frame, after mirror)
+    landmarks: list[Any]     # 21 landmarks
+
+
+def _normalize_handedness(label: str) -> str:
+    # The frame is mirrored (selfie view), so MediaPipe's Left/Right are flipped
+    # relative to the user's hands; swap them back.
+    label = (label or "").lower()
+    if label.startswith("l"):
+        return "right"
+    if label.startswith("r"):
+        return "left"
+    return label
+
+
+def extract_hands(result: Any) -> list[HandFrame]:
+    """Pull up to two hands (handedness + 21 landmarks) from a result."""
     hands = getattr(result, "hand_landmarks", None)
+    handedness = getattr(result, "handedness", None)
     if not hands:
-        return None
-    first = hands[0]
-    return list(first) if first else None
+        return []
+    out: list[HandFrame] = []
+    for i, lm in enumerate(hands):
+        label = "right"
+        if handedness and i < len(handedness) and handedness[i]:
+            label = _normalize_handedness(handedness[i][0].category_name)
+        out.append(HandFrame(handedness=label, landmarks=list(lm)))
+    return out
 
 
 class HandLandmarkerPipeline:
-    """Camera + MediaPipe Task API HandLandmarker. Single hand, VIDEO mode."""
+    """Camera + MediaPipe Task API HandLandmarker. Up to two hands, VIDEO mode."""
 
     def __init__(self, camera_index: int = 0, target_fps: int = 30) -> None:
         if target_fps <= 0:
@@ -61,7 +85,7 @@ class HandLandmarkerPipeline:
         model_path = str(ensure_model())
         options = vision.HandLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=model_path),
-            num_hands=1,
+            num_hands=2,
             min_hand_detection_confidence=0.6,
             min_hand_presence_confidence=0.6,
             min_tracking_confidence=0.6,
@@ -86,7 +110,7 @@ class HandLandmarkerPipeline:
         if landmarker is not None and hasattr(landmarker, "close"):
             landmarker.close()
 
-    def get_frame(self) -> tuple[np.ndarray, list[Any] | None, float]:
+    def get_frame(self) -> tuple[np.ndarray, list[HandFrame], float]:
         if self._capture is None or self._landmarker is None or self._cv2 is None:
             raise PipelineError("pipeline has not been started")
         timestamp = time.perf_counter()
@@ -98,11 +122,10 @@ class HandLandmarkerPipeline:
         mirrored = self._cv2.flip(frame, 1)
         rgb = self._cv2.cvtColor(mirrored, self._cv2.COLOR_BGR2RGB)
         mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
-        # detect_for_video requires strictly increasing millisecond timestamps.
         ts_ms = max(round((timestamp - self._frame0) * 1000.0), self._last_ts_ms + 1)
         self._last_ts_ms = ts_ms
         result = self._landmarker.detect_for_video(mp_image, ts_ms)
-        return mirrored, extract_landmarks(result), timestamp
+        return mirrored, extract_hands(result), timestamp
 
     def _configure_capture(self, cv2: Any, capture: Any) -> None:
         for prop, value in (
@@ -119,4 +142,4 @@ class HandLandmarkerPipeline:
                 continue
 
 
-__all__ = ["HandLandmarkerPipeline", "PipelineError", "extract_landmarks"]
+__all__ = ["HandLandmarkerPipeline", "PipelineError", "HandFrame", "extract_hands"]
