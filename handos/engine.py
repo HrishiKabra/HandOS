@@ -161,6 +161,7 @@ class InferenceEngine:
             extras={
                 "screen_w": self.cursor.screen_size[0],
                 "screen_h": self.cursor.screen_size[1],
+                "residual_px": self.cursor.last_residual_px,
             },
         )
 

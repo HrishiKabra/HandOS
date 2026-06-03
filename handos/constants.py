@@ -66,6 +66,9 @@ TRACES_FILENAME = "traces.db"
 DEFAULT_FPS_BENCHMARK_SECONDS = 5.0
 DEFAULT_MIN_FPS = 20.0
 
+# Rich stats HUD (Plan C)
+DEFAULT_HUD_FPS = 5
+
 
 def default_handos_dir() -> Path:
     return Path.home() / HANDOS_DIR_NAME
@@ -135,4 +138,5 @@ __all__ = [
     "default_traces_path",
     "DEFAULT_FPS_BENCHMARK_SECONDS",
     "DEFAULT_MIN_FPS",
+    "DEFAULT_HUD_FPS",
 ]
