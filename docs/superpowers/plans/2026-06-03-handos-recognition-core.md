@@ -1475,6 +1475,19 @@ git commit -m "feat: add default gesture config and recognition integration test
 - [ ] HID gains keyboard chord injection; dispatcher applies when:/mode gating and drives the HID; shell + active-app are injectable for tests.
 - [ ] Default config parses and a PINCH tap drives a click end-to-end.
 
+## Post-review refinements (applied during execution)
+
+Adversarial review surfaced fixes folded into the shipped code (one commit
+`fix: address recognition-core review findings`):
+- `THUMBS_UP` excludes a pinched hand (same guard as `L_SHAPE`).
+- `ActionDispatcher.dispatch` gates by `rule.mode != current_mode` (the
+  docstring promised mode gating; only `when:` was checked).
+- `drag_start` records the held button and releases it via `release_drag()`
+  before any non-drag action — prevents a system-wide stuck mouse button. The
+  Plan 3 loop also calls `release_drag()` when the drag's held primitive lifts.
+- `parse_config` rejects unknown primitives, `shell` without `command`, and
+  inverted hold windows; sequence edge pruning handles `fall == 0.0`.
+
 ## Hands-off / later plans (Plan 3)
 
 - The matcher/dispatcher/recognizer are wired into the live inference thread in
