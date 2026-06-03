@@ -86,3 +86,19 @@ def test_replay_feeds_engine():
     replay_recording(rec, _Engine(), on_snapshot=lambda s: None)
     assert len(seen) == 4
     assert seen[2][0] is True   # frame 2 was all-NaN -> replayed as None
+
+
+from click.testing import CliRunner
+
+
+def test_replay_command_summarizes(tmp_path, monkeypatch):
+    from handos.main import main
+
+    rec = _recording(6)
+    path = tmp_path / "session.npz"
+    save_recording(rec, path)
+
+    result = CliRunner().invoke(main, ["replay", "--input", str(path)])
+    assert result.exit_code == 0
+    assert "6" in result.output           # frame count reported
+    assert "replay" in result.output.lower()

@@ -300,6 +300,45 @@ def check():
     click.echo(format_results(results))
 
 
+@main.command()
+@click.option("--output", type=click.Path(path_type=Path), required=True)
+@click.option("--label", default="", help="Gesture label to tag the samples.")
+@click.option("--seconds", type=float, default=10.0, show_default=True)
+@click.option("--camera-index", type=int, default=0, show_default=True)
+def record(output, label, seconds, camera_index):
+    """Record landmarks + timestamps from the camera to a recording file."""
+    from .pipeline import HandLandmarkerPipeline, PipelineError
+    from .recording import record_session, save_recording
+
+    pipeline = HandLandmarkerPipeline(camera_index=camera_index, target_fps=DEFAULT_TARGET_FPS)
+    try:
+        rec = record_session(pipeline, label=label, max_seconds=seconds)
+    except PipelineError as exc:
+        raise click.ClickException(str(exc)) from exc
+    saved = save_recording(rec, output)
+    click.echo(f"Recorded {len(rec)} frames to {saved}")
+
+
+@main.command()
+@click.option("--input", "input_path", type=click.Path(path_type=Path), required=True)
+@click.option("--config", "config_path", type=click.Path(path_type=Path))
+def replay(input_path, config_path):
+    """Replay a recording through the engine (dry-run, no real HID)."""
+    from .recording import load_recording, replay_recording
+
+    rec = load_recording(input_path)
+    config = _load_config(_resolve_config_path(config_path))
+    engine, _hid = build_engine(config, dry_run=True)
+    actions: list[str] = []
+
+    def on_snap(snap):
+        if snap.last_action:
+            actions.append(snap.last_action)
+
+    n = replay_recording(rec, engine, on_snapshot=on_snap)
+    click.echo(f"Replayed {n} frames; {len(set(actions))} distinct actions fired.")
+
+
 if __name__ == "__main__":
     main()
 
