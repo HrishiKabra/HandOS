@@ -1,8 +1,8 @@
 from .calibration import (
     CalibrationError,
-    apply_transform,
+    apply_affine,
     calibration_path,
-    compute_perspective_transform,
+    compute_affine,
     load_calibration,
     save_calibration,
 )
@@ -15,9 +15,9 @@ __all__ = [
     "CursorTracker",
     "KalmanCA",
     "KalmanCV",
-    "apply_transform",
+    "apply_affine",
     "calibration_path",
-    "compute_perspective_transform",
+    "compute_affine",
     "load_calibration",
     "save_calibration",
 ]

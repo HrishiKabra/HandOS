@@ -25,57 +25,81 @@ def calibration_path(path: str | Path | None = None) -> Path:
     return Path(path).expanduser()
 
 
-def save_calibration(matrix: Any, path: str | Path | None = None) -> Path:
-    output_path = calibration_path(path)
-    calibration_matrix = _validate_matrix(matrix)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "matrix": calibration_matrix.tolist(),
-    }
-    output_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    return output_path
+def _validate_points(points: Any, name: str) -> np.ndarray:
+    values = np.asarray(points, dtype=np.float64)
+    if values.ndim != 2 or values.shape[1] != 2 or values.shape[0] < 2:
+        raise CalibrationError(f"{name} must be >=2 points of (x, y)")
+    if not np.all(np.isfinite(values)):
+        raise CalibrationError(f"{name} must contain only finite values")
+    return values
 
 
-def load_calibration(path: str | Path | None = None) -> np.ndarray:
-    input_path = calibration_path(path)
-    if not input_path.exists():
-        raise CalibrationError(f"calibration file does not exist: {input_path}")
-    if not input_path.is_file():
-        raise CalibrationError(f"calibration path must be a file: {input_path}")
-
-    try:
-        raw = json.loads(input_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise CalibrationError(f"calibration file must contain valid JSON: {input_path}") from exc
-
-    matrix = raw.get("matrix") if isinstance(raw, dict) else raw
-    return _validate_matrix(matrix)
-
-
-def compute_perspective_transform(camera_points: Any, screen_points: Any) -> np.ndarray:
-    source = _validate_four_points(camera_points, "camera_points")
-    destination = _validate_four_points(screen_points, "screen_points")
-
+def compute_affine(camera_points: Any, screen_points: Any) -> np.ndarray:
+    src = _validate_points(camera_points, "camera_points")
+    dst = _validate_points(screen_points, "screen_points")
+    if src.shape != dst.shape:
+        raise CalibrationError("camera and screen point counts must match")
     try:
         import cv2  # type: ignore[import-not-found]
     except ImportError:
-        return _compute_homography_dlt(source, destination)
-
-    matrix = cv2.getPerspectiveTransform(
-        source.astype(np.float32),
-        destination.astype(np.float32),
+        return _estimate_partial_affine_lstsq(src, dst)
+    matrix, _inliers = cv2.estimateAffinePartial2D(
+        src.astype(np.float32), dst.astype(np.float32)
     )
+    if matrix is None:
+        raise CalibrationError("estimateAffinePartial2D failed (degenerate points)")
     return _validate_matrix(matrix)
 
 
-def apply_transform(matrix: Any, point: Any) -> tuple[float, float]:
-    transform = _validate_matrix(matrix)
-    x, y = _validate_point(point, "point")
-    homogeneous = transform @ np.array([x, y, 1.0], dtype=float)
-    denominator = float(homogeneous[2])
-    if not math.isfinite(denominator) or abs(denominator) < 1e-12:
-        raise CalibrationError("perspective transform produced an invalid denominator")
-    return (float(homogeneous[0] / denominator), float(homogeneous[1] / denominator))
+def _estimate_partial_affine_lstsq(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    rows = []
+    rhs = []
+    for (x, y), (u, v) in zip(src, dst):
+        rows.append([x, -y, 1.0, 0.0])
+        rhs.append(u)
+        rows.append([y, x, 0.0, 1.0])
+        rhs.append(v)
+    sol, *_ = np.linalg.lstsq(np.asarray(rows), np.asarray(rhs), rcond=None)
+    a, b, tx, ty = sol
+    return np.array([[a, -b, tx], [b, a, ty]], dtype=np.float64)
+
+
+def apply_affine(matrix: Any, point: Any) -> tuple[float, float]:
+    m = _validate_matrix(matrix)
+    x, y = float(point[0]), float(point[1])
+    return (
+        float(m[0, 0] * x + m[0, 1] * y + m[0, 2]),
+        float(m[1, 0] * x + m[1, 1] * y + m[1, 2]),
+    )
+
+
+def _validate_matrix(matrix: Any) -> np.ndarray:
+    values = np.asarray(matrix, dtype=np.float64)
+    if values.shape != (2, 3):
+        raise CalibrationError(f"affine matrix must be (2, 3); got {values.shape}")
+    if not np.all(np.isfinite(values)):
+        raise CalibrationError("affine matrix must contain only finite values")
+    return values
+
+
+def save_calibration(matrix: Any, path: str | Path | None = None) -> Path:
+    out = calibration_path(path)
+    m = _validate_matrix(matrix)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"affine": m.tolist()}, indent=2), encoding="utf-8")
+    return out
+
+
+def load_calibration(path: str | Path | None = None) -> np.ndarray:
+    src = calibration_path(path)
+    if not src.is_file():
+        raise CalibrationError(f"calibration file does not exist: {src}")
+    try:
+        raw = json.loads(src.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise CalibrationError(f"calibration file is not valid JSON: {src}") from exc
+    matrix = raw.get("affine") if isinstance(raw, dict) else raw
+    return _validate_matrix(matrix)
 
 
 def run_calibration(
@@ -145,64 +169,8 @@ def run_calibration(
         except Exception:
             pass
 
-    matrix = compute_perspective_transform(camera_points, screen_targets)
+    matrix = compute_affine(camera_points, screen_targets)
     return save_calibration(matrix, output)
-
-
-def _compute_homography_dlt(source: np.ndarray, destination: np.ndarray) -> np.ndarray:
-    rows: list[list[float]] = []
-    for (x, y), (u, v) in zip(source, destination, strict=True):
-        rows.append([-x, -y, -1.0, 0.0, 0.0, 0.0, u * x, u * y, u])
-        rows.append([0.0, 0.0, 0.0, -x, -y, -1.0, v * x, v * y, v])
-
-    design = np.asarray(rows, dtype=float)
-    try:
-        _u, singular_values, vt = np.linalg.svd(design)
-    except np.linalg.LinAlgError as exc:
-        raise CalibrationError("could not compute perspective transform") from exc
-
-    if singular_values[-1] == 0.0 and np.count_nonzero(singular_values < 1e-12) > 1:
-        raise CalibrationError("calibration points are degenerate")
-
-    matrix = vt[-1].reshape(3, 3)
-    scale = matrix[2, 2]
-    if abs(scale) < 1e-12:
-        norm = np.linalg.norm(matrix)
-        if norm < 1e-12:
-            raise CalibrationError("calibration points are degenerate")
-        matrix = matrix / norm
-    else:
-        matrix = matrix / scale
-    return _validate_matrix(matrix)
-
-
-def _validate_matrix(matrix: Any) -> np.ndarray:
-    values = np.asarray(matrix, dtype=float)
-    if values.shape != (3, 3):
-        raise CalibrationError(f"calibration matrix must have shape (3, 3); got {values.shape}")
-    if not np.all(np.isfinite(values)):
-        raise CalibrationError("calibration matrix must contain only finite values")
-    return values
-
-
-def _validate_four_points(points: Any, name: str) -> np.ndarray:
-    values = np.asarray(points, dtype=float)
-    if values.shape != (4, 2):
-        raise CalibrationError(f"{name} must contain exactly four 2D points")
-    if not np.all(np.isfinite(values)):
-        raise CalibrationError(f"{name} must contain only finite values")
-    return values
-
-
-def _validate_point(point: Any, name: str) -> tuple[float, float]:
-    try:
-        x = float(point[0])
-        y = float(point[1])
-    except (TypeError, IndexError, ValueError) as exc:
-        raise CalibrationError(f"{name} must be a 2D point") from exc
-    if not math.isfinite(x) or not math.isfinite(y):
-        raise CalibrationError(f"{name} must contain finite coordinates")
-    return (x, y)
 
 
 def _validate_screen_size(screen_size: tuple[int, int]) -> tuple[int, int]:
@@ -292,9 +260,9 @@ def _landmark_xy(point: Any) -> tuple[float, float]:
 
 __all__ = [
     "CalibrationError",
-    "apply_transform",
+    "apply_affine",
     "calibration_path",
-    "compute_perspective_transform",
+    "compute_affine",
     "load_calibration",
     "run_calibration",
     "save_calibration",
