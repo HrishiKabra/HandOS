@@ -44,6 +44,17 @@ DEFAULT_SEQUENCE_GAP_MS = 400.0
 DEFAULT_RECOGNITION_MODE = "default"
 
 
+# Integration (Plan 3)
+MODELS_DIR_NAME = "models"
+HAND_LANDMARKER_FILENAME = "hand_landmarker.task"
+HAND_LANDMARKER_URL = (
+    "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
+    "hand_landmarker/float16/1/hand_landmarker.task"
+)
+DEFAULT_OVERLAY_FPS = 15
+DEFAULT_COAST_FRAMES = 10
+
+
 def default_handos_dir() -> Path:
     return Path.home() / HANDOS_DIR_NAME
 
@@ -54,6 +65,10 @@ def default_config_path() -> Path:
 
 def default_calibration_path() -> Path:
     return default_handos_dir() / CALIBRATION_FILENAME
+
+
+def default_models_dir():
+    return default_handos_dir() / MODELS_DIR_NAME
 
 
 __all__ = [
@@ -92,4 +107,10 @@ __all__ = [
     "default_calibration_path",
     "default_config_path",
     "default_handos_dir",
+    "default_models_dir",
+    "DEFAULT_COAST_FRAMES",
+    "DEFAULT_OVERLAY_FPS",
+    "HAND_LANDMARKER_FILENAME",
+    "HAND_LANDMARKER_URL",
+    "MODELS_DIR_NAME",
 ]
