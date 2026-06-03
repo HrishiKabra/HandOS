@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from .constants import DEFAULT_COAST_FRAMES
+from .telemetry import Trace
 from .cursor import CursorTracker
 from .dsl.dispatcher import ActionDispatcher
 from .dsl.parser import ParsedConfig
@@ -43,6 +45,8 @@ class InferenceEngine:
         matrix=None,
         coast_frames: int = DEFAULT_COAST_FRAMES,
         scroll_scale: float = 600.0,
+        telemetry=None,
+        clock=time.perf_counter,
     ) -> None:
         self.dispatcher = dispatcher
         self.hid = hid
@@ -60,6 +64,8 @@ class InferenceEngine:
         self._last_t: float | None = None
         self._last_action: str | None = None
         self._last_scroll_y: float | None = None
+        self.telemetry = telemetry
+        self.clock = clock
 
     def process(self, landmarks, timestamp_s: float) -> Snapshot:
         dt = (timestamp_s - self._last_t) if self._last_t is not None else 1 / 30.0
@@ -86,6 +92,7 @@ class InferenceEngine:
         for rule in self.matcher.update(primitives, t_ms):
             if self.dispatcher.dispatch(rule):
                 self._last_action = rule.action.type
+                self._emit_trace(rule, timestamp_s)
         self._sync_mode(primitives)
 
         control = self.dispatcher.control
@@ -113,6 +120,21 @@ class InferenceEngine:
             # the new matcher so it must be released before re-firing.
             if held_primitives:
                 self.matcher.prime(held_primitives)
+
+    def _emit_trace(self, rule, frame_ts: float) -> None:
+        if self.telemetry is None:
+            return
+        latency_ms = max(0.0, (self.clock() - frame_ts) * 1000.0)
+        self.telemetry.record(
+            Trace(
+                gesture=rule.sequence[-1] if rule.sequence else "",
+                confidence=1.0,  # geometry; Stage-2 classifier sets real softmax
+                kalman_lag_ms=self.cursor.last_residual_px,
+                action_fired=rule.action.type,
+                dispatch_latency_ms=latency_ms,
+                timestamp=frame_ts,
+            )
+        )
 
     def _drive_scroll(self, landmarks, dt: float) -> None:
         tip = landmarks[INDEX_TIP]

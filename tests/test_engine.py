@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+import pytest
 
 from handos.dsl.parser import parse_config
 from handos.dsl.dispatcher import ActionDispatcher
@@ -157,3 +158,39 @@ def test_held_lshape_does_not_oscillate_modes():
     assert modes.count("default") >= 1  # started in default
     switches = sum(1 for a, b in zip(modes, modes[1:]) if a != b)
     assert switches == 1  # no oscillation back and forth
+
+
+def test_engine_emits_trace_on_dispatch():
+    from handos.telemetry import Trace
+
+    # Fire-on-hold rule (min hold, no release needed) avoids the debounce-release
+    # and hand-lost timing subtleties.
+    cfg = parse_config({
+        "settings": {"default_mode": "default"},
+        "modes": {"default": [
+            {"name": "click", "match": "PINCH hold 100ms",
+             "action": {"type": "click", "button": "left"}},
+        ]},
+    })
+    hid = MacOSHID(dry_run=True)
+    dispatcher = ActionDispatcher(hid, mode=cfg.default_mode)
+    traces = []
+
+    class _Writer:
+        def record(self, trace):
+            traces.append(trace)
+
+    cur = {"frame_ts": 0.0}
+    engine = InferenceEngine(
+        cfg, dispatcher, hid, screen_size=(1000, 800),
+        telemetry=_Writer(), clock=lambda: cur["frame_ts"] + 0.003,
+    )
+    # Hold pinch well past 100ms (frames at 50ms; debounce activates at frame 1).
+    for i in range(8):
+        cur["frame_ts"] = i * 0.05
+        engine.process(_pinch_hand(), timestamp_s=i * 0.05)
+    assert traces, "expected a trace on dispatch"
+    assert isinstance(traces[0], Trace)
+    assert traces[0].action_fired == "click"
+    assert traces[0].gesture == "PINCH"
+    assert traces[0].dispatch_latency_ms == pytest.approx(3.0, abs=0.5)

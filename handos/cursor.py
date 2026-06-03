@@ -44,6 +44,7 @@ class CursorTracker:
             measurement_noise=measurement_noise,
         )
         self._last_screen: tuple[float, float] | None = None
+        self.last_residual_px = 0.0
 
     def set_active(self, active: bool) -> None:
         active = bool(active)
@@ -77,6 +78,10 @@ class CursorTracker:
         my = float(point.y if hasattr(point, "y") else point[1])
         smoothed = self._kalman.update((mx, my), dt)
         screen = self._to_screen(smoothed)
+        raw_screen = self._to_screen((mx, my))
+        self.last_residual_px = float(
+            math.hypot(screen[0] - raw_screen[0], screen[1] - raw_screen[1])
+        )
         if self._last_screen is not None:
             dx = screen[0] - self._last_screen[0]
             dy = screen[1] - self._last_screen[1]

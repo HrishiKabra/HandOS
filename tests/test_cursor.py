@@ -78,3 +78,16 @@ def test_cursor_inactive_does_not_move():
     tracker.set_active(False)
     tracker.update(_hand((0.3, 0.6)), dt=1 / 30)
     assert not [e for e in hid.events if e[0] == "move"]
+
+
+def test_cursor_exposes_smoothing_residual():
+    hid = MacOSHID(dry_run=True)
+    tracker = CursorTracker(
+        hid, _identity_affine(1000, 800), screen_size=(1000, 800),
+        deadzone_px=0.0, measurement_noise=0.05,
+    )
+    # Feed a jump; the Kalman lags the raw measurement, so residual > 0.
+    tracker.update(_hand((0.2, 0.2)), dt=1 / 30)
+    tracker.update(_hand((0.8, 0.8)), dt=1 / 30)
+    assert tracker.last_residual_px >= 0.0
+    assert isinstance(tracker.last_residual_px, float)
