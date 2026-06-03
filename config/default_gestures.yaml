@@ -1,35 +1,58 @@
+# HandOS default gestures. Edit this file (handos config) to remap.
+# Match syntax: PRIMITIVE [hold MIN..MAXms | hold MINms] [> PRIMITIVE ...] [gap Nms]
+# Primitives: POINT TWO_FINGER OPEN_PALM FIST L_SHAPE THUMBS_UP PINCH
+#             SWIPE_LEFT SWIPE_RIGHT SWIPE_UP SWIPE_DOWN
+
 settings:
   default_mode: default
   pinch_threshold: 0.05
+  cursor:
+    smoothing: oneeuro   # "oneeuro" (smooth, adaptive) or "kalman"
+    min_cutoff: 1.0      # lower = smoother (more lag) when moving slowly
+    beta: 0.5            # higher = snappier when moving fast
+    deadzone_px: 4
 
 modes:
   default:
-    - name: cursor
+    # Move the cursor with your index finger.
+    - name: move
       match: "POINT"
       action: {type: cursor_control}
+
+    # Pinch and release quickly to click; pinch and hold to drag.
     - name: left_click
-      match: "PINCH hold 0..300ms"
+      match: "PINCH hold 0..350ms"
       action: {type: click, button: left}
     - name: drag
-      match: "PINCH hold 300ms"
+      match: "PINCH hold 350ms"
       action: {type: drag_start}
-    - name: switch_app
+
+    # Two fingers out = trackpad-style scroll (move them up/down).
+    - name: scroll
+      match: "TWO_FINGER"
+      action: {type: scroll_control}
+
+    # Fist, then swipe to switch desktops/spaces.
+    - name: next_space
       match: "FIST > SWIPE_RIGHT gap 400ms"
       action: {type: key_combo, keys: [ctrl, right]}
-    - name: zoom_mute
-      match: "OPEN_PALM hold 400ms"
-      when: {active_app: "us.zoom.xos"}
-      action: {type: key_combo, keys: [cmd, shift, a]}
+    - name: prev_space
+      match: "FIST > SWIPE_LEFT gap 400ms"
+      action: {type: key_combo, keys: [ctrl, left]}
+
+    # Open palm, held, opens Mission Control.
     - name: mission_control
       match: "OPEN_PALM hold 600ms"
       action: {type: shell, command: "open -a 'Mission Control'"}
-    - name: to_scroll
-      match: "L_SHAPE hold 500ms"
-      action: {type: switch_mode, target: scroll_mode}
-  scroll_mode:
-    - name: scroll
-      match: "POINT"
-      action: {type: scroll_control}
-    - name: to_default
-      match: "L_SHAPE hold 500ms"
-      action: {type: switch_mode, target: default}
+
+# --- Advanced examples (uncomment / adapt) ---
+# Per-app gesture (only when Zoom is frontmost):
+#   - name: zoom_mute
+#     match: "OPEN_PALM hold 400ms"
+#     when: {active_app: "us.zoom.xos"}
+#     action: {type: key_combo, keys: [cmd, shift, a]}
+#
+# Modes let you switch gesture sets (add a second key under `modes:`):
+#   - name: enter_scroll
+#     match: "L_SHAPE hold 500ms"
+#     action: {type: switch_mode, target: scroll_mode}
