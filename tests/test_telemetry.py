@@ -34,3 +34,26 @@ def test_creates_parent_dir(tmp_path):
 
 def test_read_all_empty_when_no_db(tmp_path):
     assert TraceWriter.read_all(tmp_path / "missing.db") == []
+
+
+def test_record_works_from_another_thread(tmp_path):
+    # In --debug mode the writer is created on the main thread but record() runs
+    # on the inference thread; this must not raise a SQLite thread error.
+    import threading
+
+    db = tmp_path / "traces.db"
+    writer = TraceWriter(db)
+    error = {}
+
+    def worker():
+        try:
+            writer.record(_trace())
+        except Exception as exc:  # noqa: BLE001
+            error["exc"] = exc
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    writer.close()
+    assert "exc" not in error
+    assert len(TraceWriter.read_all(db)) == 1

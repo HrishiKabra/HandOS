@@ -35,7 +35,10 @@ class TraceWriter:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path is not None else default_traces_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(self.path))
+        # In --debug mode the writer is created on the main thread but record()
+        # is called from the inference thread; allow cross-thread use (record()
+        # is only ever invoked from one thread, so this stays safe).
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
         self._conn.execute(_SCHEMA)
         self._conn.commit()
 
