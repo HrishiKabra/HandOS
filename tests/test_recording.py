@@ -40,3 +40,49 @@ def test_hdf5_round_trip(tmp_path):
     loaded = load_recording(path)
     assert np.allclose(loaded.landmarks, rec.landmarks, equal_nan=True)
     assert list(loaded.labels) == rec.labels
+
+
+from handos.recording import record_session, replay_recording
+
+
+class _FakePipeline:
+    def __init__(self, frames):
+        self._frames = list(frames)
+        self.started = self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def get_frame(self):
+        if not self._frames:
+            raise StopIteration
+        return self._frames.pop(0)
+
+
+def test_record_session_collects_frames():
+    # frame = (image, landmarks_or_None, timestamp)
+    lm = [type("P", (), {"x": 0.1, "y": 0.2, "z": 0.0})() for _ in range(21)]
+    frames = [(None, lm, 0.0), (None, None, 0.05), (None, lm, 0.1)]
+    pipeline = _FakePipeline(frames)
+    rec = record_session(pipeline, label="POINT")
+    assert pipeline.started and pipeline.stopped
+    assert len(rec) == 3
+    assert np.isnan(rec.landmarks[1]).all()      # frame with no hand
+    assert rec.labels == ["POINT", "POINT", "POINT"]
+
+
+def test_replay_feeds_engine():
+    rec = _recording(4)
+    seen = []
+
+    class _Engine:
+        def process(self, landmarks, ts):
+            seen.append((landmarks is None, ts))
+            return object()
+
+    replay_recording(rec, _Engine(), on_snapshot=lambda s: None)
+    assert len(seen) == 4
+    assert seen[2][0] is True   # frame 2 was all-NaN -> replayed as None
