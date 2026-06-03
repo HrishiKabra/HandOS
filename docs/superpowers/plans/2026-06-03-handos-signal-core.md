@@ -795,7 +795,11 @@ class ScrollMomentum:
         if self._elapsed > self.duration_s:
             self.active = False
             return
-        self.hid.scroll(self._vx, self._vy)
+        # Emit scroll proportional to the time slice so total displacement
+        # (velocity x time) is frame-rate independent; reduces to identity at
+        # the 30fps reference tick.
+        emit_scale = dt / MODEL_DT_REFERENCE
+        self.hid.scroll(self._vx * emit_scale, self._vy * emit_scale)
         factor = self.decay ** (dt / MODEL_DT_REFERENCE)
         self._vx *= factor
         self._vy *= factor
