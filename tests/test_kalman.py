@@ -101,3 +101,37 @@ def test_adaptive_migration_preserves_position():
         last = f.update((0.1 + 0.1 * i, 0.5), dt=1 / 30)
     assert last[0] == pytest.approx(1.0, abs=0.2)
     assert last[1] == pytest.approx(0.5, abs=0.05)
+
+
+def test_update_rejects_nonpositive_and_nan_dt():
+    f = KalmanCV()
+    f.update((0.5, 0.5), dt=1 / 30)
+    for bad in (0.0, -0.01, float("nan")):
+        with pytest.raises(ValueError):
+            f.update((0.5, 0.5), dt=bad)
+
+
+def test_zero_noise_configuration_is_numerically_stable():
+    # measurement_noise=0 means infinite trust; the R floor must keep S
+    # non-singular over many frames without raising or producing NaNs.
+    f = KalmanCV(process_noise=0.0, measurement_noise=0.0)
+    out = None
+    for i in range(200):
+        out = f.update((0.1 + 0.001 * i, 0.5), dt=1 / 30)
+    assert np.all(np.isfinite(out))
+    assert np.all(np.isfinite(f.P))
+
+
+def test_adaptive_returns_to_cv_after_deceleration_preserving_position():
+    f = AdaptiveKalman(velocity_threshold=0.2, process_noise=1.0, measurement_noise=0.001)
+    # Accelerate to force CA.
+    for i in range(10):
+        f.update((0.1 + 0.08 * i, 0.5), dt=1 / 30)
+    assert f.active_model == "ca"
+    # Hold still to bleed off velocity and force the CA->CV return path.
+    last = None
+    for _ in range(40):
+        last = f.update((0.82, 0.5), dt=1 / 30)
+    assert f.active_model == "cv"
+    assert last[0] == pytest.approx(0.82, abs=0.05)
+    assert last[1] == pytest.approx(0.5, abs=0.05)

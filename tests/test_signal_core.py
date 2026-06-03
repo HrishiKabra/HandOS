@@ -37,7 +37,8 @@ def test_calibrated_drag_path_moves_cursor_across_screen():
     moves = [e for e in hid.events if e[0] == "move"]
     assert moves[-1][1] > moves[0][1]  # moved right
     assert moves[-1][2] > moves[0][2]  # moved down
-    assert moves[-1][1] <= 1440 + 5 and moves[-1][2] <= 900 + 5
+    # Clamp guarantees exact display bounds even under aspect-mismatched calib.
+    assert all(0.0 <= e[1] <= 1440.0 and 0.0 <= e[2] <= 900.0 for e in moves)
 
 
 def test_momentum_emits_then_settles():

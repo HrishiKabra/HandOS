@@ -9,6 +9,34 @@ from .constants import (
     DEFAULT_VELOCITY_THRESHOLD,
 )
 
+# Floor on measurement variance so R stays positive-definite and S is never
+# singular even if a caller passes measurement_noise=0 (infinite trust).
+MIN_MEASUREMENT_VARIANCE = 1e-9
+
+
+def _validate_step(measurement, dt: float) -> np.ndarray:
+    if not dt > 0:  # also rejects NaN, which would silently corrupt the state
+        raise ValueError("dt must be a positive, finite number")
+    z = np.asarray(measurement, dtype=float)
+    if z.shape != (2,) or not np.all(np.isfinite(z)):
+        raise ValueError("measurement must be two finite values")
+    return z
+
+
+def _predict_update(x, P, F, Q, H, r, z, dim):
+    """One Kalman predict/update step using the numerically stable Joseph form."""
+    x_pred = F @ x
+    P_pred = F @ P @ F.T + Q
+    R = np.eye(H.shape[0]) * max(float(r), MIN_MEASUREMENT_VARIANCE)
+    S = H @ P_pred @ H.T + R
+    # K = P_pred @ H.T @ inv(S), solved rather than inverted for stability.
+    K = np.linalg.solve(S, (P_pred @ H.T).T).T
+    ikh = np.eye(dim) - K @ H
+    x_new = x_pred + K @ (z - H @ x_pred)
+    # Joseph form keeps P symmetric positive-semidefinite under FP pressure.
+    P_new = ikh @ P_pred @ ikh.T + K @ R @ K.T
+    return x_new, P_new
+
 
 class KalmanCV:
     """Constant-velocity Kalman filter. State vector: [x, y, vx, vy]."""
@@ -62,19 +90,13 @@ class KalmanCV:
         )
 
     def update(self, measurement, dt: float) -> list[float]:
-        z = np.asarray(measurement, dtype=float)
+        z = _validate_step(measurement, dt)
         if self.x is None:
             self.initialize(z[0], z[1])
             return [float(self.x[0]), float(self.x[1])]
-        F = self._F(dt)
-        Q = self._Q(dt)
-        x_pred = F @ self.x
-        P_pred = F @ self.P @ F.T + Q
-        R = np.eye(2) * self.r
-        S = self.H @ P_pred @ self.H.T + R
-        K = P_pred @ self.H.T @ np.linalg.inv(S)
-        self.x = x_pred + K @ (z - self.H @ x_pred)
-        self.P = (np.eye(self.DIM) - K @ self.H) @ P_pred
+        self.x, self.P = _predict_update(
+            self.x, self.P, self._F(dt), self._Q(dt), self.H, self.r, z, self.DIM
+        )
         return [float(self.x[0]), float(self.x[1])]
 
     def predict(self, dt: float) -> list[float]:
@@ -145,19 +167,13 @@ class KalmanCA:
         return Q
 
     def update(self, measurement, dt: float) -> list[float]:
-        z = np.asarray(measurement, dtype=float)
+        z = _validate_step(measurement, dt)
         if self.x is None:
             self.initialize(z[0], z[1])
             return [float(self.x[0]), float(self.x[1])]
-        F = self._F(dt)
-        Q = self._Q(dt)
-        x_pred = F @ self.x
-        P_pred = F @ self.P @ F.T + Q
-        R = np.eye(2) * self.r
-        S = self.H @ P_pred @ self.H.T + R
-        K = P_pred @ self.H.T @ np.linalg.inv(S)
-        self.x = x_pred + K @ (z - self.H @ x_pred)
-        self.P = (np.eye(self.DIM) - K @ self.H) @ P_pred
+        self.x, self.P = _predict_update(
+            self.x, self.P, self._F(dt), self._Q(dt), self.H, self.r, z, self.DIM
+        )
         return [float(self.x[0]), float(self.x[1])]
 
     def predict(self, dt: float) -> list[float]:
