@@ -17,6 +17,7 @@ dependencies = [
     "click>=8.0",
     "lark>=1.1",
     "pyobjc-framework-Cocoa>=9.0; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=9.0; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

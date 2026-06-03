@@ -62,6 +62,10 @@ DEFAULT_STABILIZE_OFF_FRAMES = 3
 
 TRACES_FILENAME = "traces.db"
 
+# Check command (Plan B)
+DEFAULT_FPS_BENCHMARK_SECONDS = 5.0
+DEFAULT_MIN_FPS = 20.0
+
 
 def default_handos_dir() -> Path:
     return Path.home() / HANDOS_DIR_NAME
@@ -129,4 +133,6 @@ __all__ = [
     "MODELS_DIR_NAME",
     "TRACES_FILENAME",
     "default_traces_path",
+    "DEFAULT_FPS_BENCHMARK_SECONDS",
+    "DEFAULT_MIN_FPS",
 ]
