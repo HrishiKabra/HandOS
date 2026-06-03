@@ -71,3 +71,52 @@ def test_snapshot_reports_mode_and_label():
     snap = engine.process(_hand(0.3, 0.5), timestamp_s=0.0)
     assert snap.mode == "default"
     assert snap.landmarks is not None
+
+
+def _pinch_hand():
+    pts = [_LM(0.5, 0.95) for _ in range(21)]
+    pts[2] = _LM(0.42, 0.85); pts[3] = _LM(0.40, 0.82)
+    pts[5] = _LM(0.50, 0.70); pts[9] = _LM(0.55, 0.70)
+    pts[13] = _LM(0.60, 0.71); pts[17] = _LM(0.65, 0.73)
+    for tip, pip, mcp in ((8, 6, 5), (12, 10, 9), (16, 14, 13), (20, 18, 17)):
+        pts[pip] = _LM(pts[mcp].x, pts[mcp].y - 0.10)
+        pts[tip] = _LM(pts[mcp].x, pts[mcp].y + 0.06)
+    pts[8] = _LM(0.50, 0.76)          # curled index tip
+    pts[4] = _LM(0.505, 0.765)        # thumb tip touching it -> PINCH
+    return pts
+
+
+def test_drag_releases_button_on_hand_loss():
+    cfg = parse_config({
+        "settings": {"default_mode": "default"},
+        "modes": {"default": [
+            {"name": "drag", "match": "PINCH hold 300ms",
+             "action": {"type": "drag_start"}},
+        ]},
+    })
+    hid = MacOSHID(dry_run=True)
+    dispatcher = ActionDispatcher(hid, mode=cfg.default_mode)
+    engine = InferenceEngine(cfg, dispatcher, hid, screen_size=(1000, 800))
+    # Hold pinch past 300ms so drag_start fires (button down).
+    for i in range(15):
+        engine.process(_pinch_hand(), timestamp_s=i * 0.05)
+    assert ("click", "left", True) in hid.events
+    # Lose the hand beyond the coast budget -> button must be released.
+    for i in range(15, 30):
+        engine.process(None, timestamp_s=i * 0.05)
+    assert ("click", "left", False) in hid.events
+
+
+def test_scroll_control_emits_scroll_events():
+    cfg = parse_config({
+        "settings": {"default_mode": "default"},
+        "modes": {"default": [
+            {"name": "scroll", "match": "POINT", "action": {"type": "scroll_control"}},
+        ]},
+    })
+    hid = MacOSHID(dry_run=True)
+    dispatcher = ActionDispatcher(hid, mode=cfg.default_mode)
+    engine = InferenceEngine(cfg, dispatcher, hid, screen_size=(1000, 800))
+    for i in range(10):
+        engine.process(_hand(0.5, 0.45 - 0.01 * i), timestamp_s=i / 30.0)
+    assert any(e[0] == "scroll" for e in hid.events)

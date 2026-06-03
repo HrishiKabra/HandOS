@@ -126,6 +126,12 @@ class InferenceEngine:
             mode=self.dispatcher.current_mode,
             control=self.dispatcher.control,
             tracking_state=self.tracking.state,
+            # Screen size lets the overlay map the screen-space prediction back
+            # into camera-frame pixels for the Kalman prediction dot.
+            extras={
+                "screen_w": self.cursor.screen_size[0],
+                "screen_h": self.cursor.screen_size[1],
+            },
         )
 
 

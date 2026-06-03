@@ -35,6 +35,7 @@ class HandLandmarkerPipeline:
         self._landmarker: Any | None = None
         self._mp: Any | None = None
         self._frame0: float | None = None
+        self._last_ts_ms: int = -1
 
     def start(self) -> None:
         if self._capture is not None:
@@ -97,7 +98,9 @@ class HandLandmarkerPipeline:
         mirrored = self._cv2.flip(frame, 1)
         rgb = self._cv2.cvtColor(mirrored, self._cv2.COLOR_BGR2RGB)
         mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
-        ts_ms = int((timestamp - self._frame0) * 1000.0)
+        # detect_for_video requires strictly increasing millisecond timestamps.
+        ts_ms = max(round((timestamp - self._frame0) * 1000.0), self._last_ts_ms + 1)
+        self._last_ts_ms = ts_ms
         result = self._landmarker.detect_for_video(mp_image, ts_ms)
         return mirrored, extract_landmarks(result), timestamp
 

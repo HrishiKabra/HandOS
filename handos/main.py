@@ -149,6 +149,8 @@ def start(config_path, debug, dry_run, camera_index):
         click.echo(f"HandOS stopped: {exc}")
     finally:
         stop_event.set()
+        if overlay_thread is not None:
+            overlay_thread.join(timeout=0.5)
 
 
 def _run_live(pipeline, engine, hid, on_snapshot, last_frame):

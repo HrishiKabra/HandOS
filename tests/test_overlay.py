@@ -36,3 +36,22 @@ def test_draw_overlay_handles_no_landmarks():
     )
     out = draw_overlay(frame.copy(), snap)  # must not raise
     assert out.shape == frame.shape
+
+
+def test_prediction_dot_maps_screen_coords_into_frame():
+    # Regression for the overlay prediction-dot placement: a screen-space
+    # prediction must map into frame pixels via extras screen_w/h, not pin to
+    # the frame edge.
+    frame = np.zeros((180, 320, 3), dtype=np.uint8)
+    snap = Snapshot(
+        landmarks=None, prediction=(960.0, 540.0), primitives=(), last_action=None,
+        mode="default", control="cursor", tracking_state="TRACKING", fps=30.0,
+        extras={"screen_w": 1920, "screen_h": 1080},
+    )
+    out = draw_overlay(frame.copy(), snap)
+    # Magenta dot (BGR 255,0,255) should sit near frame center (160, 90),
+    # NOT at the right edge (~319).
+    ys, xs = np.where((out[:, :, 0] > 150) & (out[:, :, 2] > 150) & (out[:, :, 1] < 80))
+    assert xs.size > 0
+    assert 140 <= xs.mean() <= 180
+    assert 70 <= ys.mean() <= 110
