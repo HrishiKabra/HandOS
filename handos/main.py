@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import queue
+import statistics
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -13,7 +14,9 @@ from .constants import (
     CONFIG_FILENAME,
     DEFAULT_TARGET_FPS,
     default_config_path,
+    default_traces_path,
 )
+from .telemetry import TraceWriter
 from .dsl.dispatcher import ActionDispatcher
 from .dsl.parser import parse_config
 from .engine import InferenceEngine
@@ -214,6 +217,47 @@ def calibrate(output):
     except CalibrationError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Saved calibration: {saved}")
+
+
+def _percentile(values, pct):
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    k = (len(ordered) - 1) * (pct / 100.0)
+    lo = int(k)
+    hi = min(lo + 1, len(ordered) - 1)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (k - lo)
+
+
+@main.command()
+@click.option("--db", "db_path", type=click.Path(path_type=Path), default=None)
+def benchmark(db_path):
+    """Print gesture, latency, and Kalman jitter stats from traces.db."""
+    path = db_path or default_traces_path()
+    rows = TraceWriter.read_all(path)
+    if not rows:
+        click.echo(f"No traces found at {path}.")
+        return
+
+    latencies = [r["dispatch_latency_ms"] for r in rows]
+    lags = [r["kalman_lag_ms"] for r in rows]
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r["gesture"]] = counts.get(r["gesture"], 0) + 1
+
+    click.echo(f"Traces: {len(rows)}  ({path})")
+    click.echo("")
+    click.echo("Gesture counts:")
+    for gesture, count in sorted(counts.items(), key=lambda kv: -kv[1]):
+        click.echo(f"  {gesture or '(none)':<14} {count}")
+    click.echo("")
+    click.echo("Dispatch latency (ms):")
+    click.echo(f"  p50 {_percentile(latencies, 50):.2f}   "
+               f"p95 {_percentile(latencies, 95):.2f}   "
+               f"max {max(latencies):.2f}")
+    click.echo("Kalman jitter (px residual):")
+    click.echo(f"  mean {statistics.fmean(lags):.2f}   "
+               f"stdev {statistics.pstdev(lags):.2f}")
 
 
 if __name__ == "__main__":
