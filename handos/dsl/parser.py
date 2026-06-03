@@ -86,6 +86,8 @@ KNOWN_ACTIONS = frozenset(
      "key_combo", "shell", "switch_mode"}
 )
 
+KNOWN_HANDS = frozenset({"left", "right", "any", "both"})
+
 
 @dataclass(frozen=True)
 class ParsedConfig:
@@ -130,6 +132,9 @@ def _build_rule(raw, mode, index, mode_names) -> GestureRule:
     if "when" in raw:
         active_app = (raw["when"] or {}).get("active_app")
         when = WhenClause(active_app=active_app)
+    hand = str(raw.get("hand", "any")).lower()
+    if hand not in KNOWN_HANDS:
+        raise GestureSyntaxError(f"{mode}[{index}].hand must be one of {sorted(KNOWN_HANDS)}")
     name = raw.get("name", f"{mode}[{index}]:{raw['match']}")
     return GestureRule(
         name=name,
@@ -138,6 +143,7 @@ def _build_rule(raw, mode, index, mode_names) -> GestureRule:
         timing=match.timing,
         action=action,
         when=when,
+        hand=hand,
     )
 
 

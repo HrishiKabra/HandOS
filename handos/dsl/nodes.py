@@ -45,3 +45,4 @@ class GestureRule:
     timing: TimingConstraints
     action: Action
     when: WhenClause | None = None
+    hand: str = "any"

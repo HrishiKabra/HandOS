@@ -136,3 +136,25 @@ def test_parse_config_settings_defaults_to_empty():
         {"match": "POINT", "action": {"type": "cursor_control"}},
     ]}})
     assert cfg.settings == {}
+
+
+def test_rule_hand_defaults_to_any():
+    cfg = parse_config({"modes": {"default": [
+        {"match": "POINT", "action": {"type": "cursor_control"}},
+    ]}})
+    assert cfg.rules[0].hand == "any"
+
+
+def test_rule_hand_parsed_and_validated():
+    cfg = parse_config({"modes": {"default": [
+        {"match": "PINCH hold 0..300ms", "hand": "left",
+         "action": {"type": "click", "button": "left"}},
+    ]}})
+    assert cfg.rules[0].hand == "left"
+
+
+def test_rule_hand_rejects_unknown():
+    with pytest.raises(GestureSyntaxError):
+        parse_config({"modes": {"default": [
+            {"match": "POINT", "hand": "third", "action": {"type": "cursor_control"}},
+        ]}})
