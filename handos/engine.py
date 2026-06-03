@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from .constants import DEFAULT_COAST_FRAMES
+from .cursor import CursorTracker
+from .dsl.dispatcher import ActionDispatcher
+from .dsl.parser import ParsedConfig
+from .hid.macos import ScrollMomentum
+from .recognizer.primitives import INDEX_TIP, PrimitiveRecognizer
+from .recognizer.sequence import SequenceMatcher
+from .tracking import TrackingState
+
+
+@dataclass
+class Snapshot:
+    landmarks: Any | None
+    prediction: tuple[float, float] | None
+    primitives: tuple[str, ...]
+    last_action: str | None
+    mode: str
+    control: str | None
+    tracking_state: str
+    fps: float = 0.0
+    extras: dict = field(default_factory=dict)
+
+
+class InferenceEngine:
+    """Runs one frame: tracking -> recognize -> match -> dispatch -> drive HID."""
+
+    def __init__(
+        self,
+        config: ParsedConfig,
+        dispatcher: ActionDispatcher,
+        hid,
+        *,
+        screen_size,
+        matrix=None,
+        coast_frames: int = DEFAULT_COAST_FRAMES,
+        scroll_scale: float = 600.0,
+    ) -> None:
+        self.dispatcher = dispatcher
+        self.hid = hid
+        self.scroll_scale = float(scroll_scale)
+        self._rules_by_mode: dict[str, list] = {}
+        for rule in config.rules:
+            self._rules_by_mode.setdefault(rule.mode, []).append(rule)
+        self.recognizer = PrimitiveRecognizer()
+        self.cursor = CursorTracker(hid, matrix, screen_size=screen_size)
+        self.momentum = ScrollMomentum(hid)
+        self.tracking = TrackingState(coast_frames=coast_frames)
+        self._mode = dispatcher.current_mode
+        self.matcher = SequenceMatcher(self._rules_by_mode.get(self._mode, []))
+        self._last_t: float | None = None
+        self._last_action: str | None = None
+        self._last_scroll_y: float | None = None
+
+    def process(self, landmarks, timestamp_s: float) -> Snapshot:
+        dt = (timestamp_s - self._last_t) if self._last_t is not None else 1 / 30.0
+        if dt <= 0:
+            dt = 1 / 30.0
+        self._last_t = timestamp_s
+        t_ms = timestamp_s * 1000.0
+
+        self._sync_mode()
+        present = landmarks is not None
+        state = self.tracking.update(present=present)
+
+        if not present:
+            if state == "LOST":
+                self.dispatcher.release_drag()
+                self.matcher.reset()
+                self.recognizer.reset()
+                self.cursor.reset()
+                self._last_scroll_y = None
+            self.momentum.tick(dt)
+            return self._snapshot(None, None, set())
+
+        primitives = self.recognizer.detect(landmarks, t_ms)
+        for rule in self.matcher.update(primitives, t_ms):
+            if self.dispatcher.dispatch(rule):
+                self._last_action = rule.action.type
+        self._sync_mode()
+
+        control = self.dispatcher.control
+        prediction = None
+        if control in ("cursor", "drag"):
+            self.momentum.stop()
+            self._last_scroll_y = None
+            prediction = self.cursor.update(
+                landmarks, dt, dragging=(control == "drag")
+            )
+        elif control == "scroll":
+            self._drive_scroll(landmarks, dt)
+        else:
+            self.momentum.tick(dt)
+
+        return self._snapshot(landmarks, prediction, primitives)
+
+    def _sync_mode(self) -> None:
+        if self.dispatcher.current_mode != self._mode:
+            self._mode = self.dispatcher.current_mode
+            self.matcher = SequenceMatcher(self._rules_by_mode.get(self._mode, []))
+            self.matcher.reset()
+            self.recognizer.reset()
+            self.cursor.reset()
+
+    def _drive_scroll(self, landmarks, dt: float) -> None:
+        tip = landmarks[INDEX_TIP]
+        y = float(tip.y if hasattr(tip, "y") else tip[1])
+        if self._last_scroll_y is None:
+            self._last_scroll_y = y
+            return
+        dy = (self._last_scroll_y - y) * self.scroll_scale  # up-hand -> scroll up
+        self._last_scroll_y = y
+        self.hid.scroll(0.0, dy)
+        self.momentum.start(0.0, dy / dt * (1 / 30.0))  # carry velocity for release
+
+    def _snapshot(self, landmarks, prediction, primitives) -> Snapshot:
+        return Snapshot(
+            landmarks=landmarks,
+            prediction=prediction,
+            primitives=tuple(sorted(primitives)),
+            last_action=self._last_action,
+            mode=self.dispatcher.current_mode,
+            control=self.dispatcher.control,
+            tracking_state=self.tracking.state,
+        )
+
+
+__all__ = ["InferenceEngine", "Snapshot"]
