@@ -22,6 +22,10 @@ dependencies = [
 [project.scripts]
 handos = "handos.main:main"
 
+[tool.setuptools.packages.find]
+# Only ship the handos package; config/ and tests/ are not importable packages.
+include = ["handos*"]
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
