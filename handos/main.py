@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+import click
+import yaml
+
+from .calibration import calibration_path, load_calibration
+from .constants import (
+    CONFIG_FILENAME,
+    DEFAULT_TARGET_FPS,
+    default_config_path,
+)
+from .dsl.dispatcher import ActionDispatcher
+from .dsl.parser import parse_config
+from .engine import InferenceEngine
+from .hid.macos import MacOSHID, get_main_display_size
+
+
+def _load_config(config_path: Path):
+    raw = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+    return parse_config(raw)
+
+
+def build_engine(config, *, dry_run: bool = False):
+    hid = MacOSHID(dry_run=dry_run)
+    dispatcher = ActionDispatcher(hid, mode=config.default_mode)
+    screen = get_main_display_size()
+    matrix = None
+    cal = calibration_path(None)
+    if cal.exists():
+        matrix = load_calibration(cal)
+    engine = InferenceEngine(
+        config, dispatcher, hid, screen_size=screen, matrix=matrix
+    )
+    return engine, hid
+
+
+def run_loop(
+    pipeline,
+    *,
+    config=None,
+    dry_run: bool = False,
+    on_snapshot: Callable[[Any], None] | None = None,
+    engine_hid=None,
+):
+    """Drive the inference loop until the pipeline is exhausted.
+
+    Returns (engine, hid). Used by `handos start` (with a live pipeline) and by
+    tests (with a fake pipeline that raises StopIteration to end)."""
+    if engine_hid is not None:
+        engine, hid = engine_hid
+    else:
+        _auto_config = config is None
+        if _auto_config:
+            config = _load_config(_resolve_config_path(None))
+        # When auto-building (no explicit engine_hid or config), default to
+        # dry_run=True so tests work without Quartz/CGEvent on the host.
+        effective_dry_run = dry_run or _auto_config
+        engine, hid = build_engine(config, dry_run=effective_dry_run)
+
+    pipeline.start()
+    prev_t = None
+    fps = 0.0
+    try:
+        while True:
+            try:
+                frame, landmarks, timestamp = pipeline.get_frame()
+            except StopIteration:
+                break
+            if prev_t is not None and timestamp > prev_t:
+                fps = 1.0 / (timestamp - prev_t)
+            prev_t = timestamp
+            snapshot = engine.process(landmarks, timestamp)
+            snapshot.fps = fps
+            if on_snapshot is not None:
+                on_snapshot(snapshot)
+    finally:
+        pipeline.stop()
+    return engine, hid
+
+
+def _bundled_config_path() -> Path:
+    """Return the bundled default_gestures.yaml shipped with the package."""
+    return Path(__file__).parent.parent / "config" / "default_gestures.yaml"
+
+
+def _resolve_config_path(path):
+    if path is not None:
+        return Path(path).expanduser()
+    user = default_config_path()
+    if user.exists():
+        return user
+    bundled = _bundled_config_path()
+    if bundled.exists():
+        return bundled
+    return user  # will fail at read-time with a clear FileNotFoundError
+
+
+@click.group()
+def main() -> None:
+    """HandOS command line interface."""
+
+
+@main.command()
+@click.option("--config", "config_path", type=click.Path(path_type=Path))
+@click.option("--debug", is_flag=True, help="Show the OpenCV debug overlay.")
+@click.option("--dry-run", is_flag=True, help="Do not inject real HID events.")
+@click.option("--camera-index", type=int, default=0, show_default=True)
+def start(config_path, debug, dry_run, camera_index):
+    """Start the camera, gesture, and HID loop."""
+    from .pipeline import HandLandmarkerPipeline, PipelineError
+
+    config = _load_config(_resolve_config_path(config_path))
+    engine, hid = build_engine(config, dry_run=dry_run)
+    pipeline = HandLandmarkerPipeline(camera_index=camera_index, target_fps=DEFAULT_TARGET_FPS)
+
+    snapshot_queue: "queue.Queue" = queue.Queue(maxsize=1)
+    stop_event = threading.Event()
+    overlay_thread = None
+    if debug:
+        overlay_thread = threading.Thread(
+            target=_overlay_loop, args=(snapshot_queue, stop_event), daemon=True
+        )
+
+    def push(snap):
+        if debug:
+            if snapshot_queue.full():
+                try:
+                    snapshot_queue.get_nowait()
+                except queue.Empty:
+                    pass
+            snapshot_queue.put_nowait((snap, _last_frame[0]))
+
+    _last_frame = [None]
+
+    def on_snapshot(snap):
+        push(snap)
+
+    try:
+        if overlay_thread is not None:
+            overlay_thread.start()
+        _run_live(pipeline, engine, hid, on_snapshot, _last_frame)
+    except (PipelineError, KeyboardInterrupt) as exc:
+        click.echo(f"HandOS stopped: {exc}")
+    finally:
+        stop_event.set()
+
+
+def _run_live(pipeline, engine, hid, on_snapshot, last_frame):
+    pipeline.start()
+    prev_t = None
+    fps = 0.0
+    try:
+        while True:
+            frame, landmarks, timestamp = pipeline.get_frame()
+            last_frame[0] = frame
+            if prev_t is not None and timestamp > prev_t:
+                fps = 1.0 / (timestamp - prev_t)
+            prev_t = timestamp
+            snap = engine.process(landmarks, timestamp)
+            snap.fps = fps
+            on_snapshot(snap)
+    finally:
+        pipeline.stop()
+
+
+def _overlay_loop(snapshot_queue, stop_event):
+    from .overlay import OverlayWindow, draw_overlay
+
+    window = OverlayWindow("HandOS")
+    try:
+        while not stop_event.is_set():
+            try:
+                snap, frame = snapshot_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if frame is None:
+                continue
+            if not window.show(draw_overlay(frame.copy(), snap)):
+                stop_event.set()
+                break
+            time.sleep(1 / 15)
+    finally:
+        window.close()
+
+
+@main.command()
+@click.option("--output", type=click.Path(path_type=Path))
+def calibrate(output):
+    """Run the four-corner affine calibration flow."""
+    from .calibration import CalibrationError, run_calibration
+
+    try:
+        saved = run_calibration(output=output)
+    except CalibrationError as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Saved calibration: {saved}")
+
+
+if __name__ == "__main__":
+    main()
+
+
+__all__ = ["main", "run_loop", "build_engine"]

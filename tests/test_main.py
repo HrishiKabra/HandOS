@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from handos.main import run_loop
+
+
+@dataclass
+class _LM:
+    x: float
+    y: float
+    z: float = 0.0
+
+
+class _FakePipeline:
+    """Yields a fixed number of frames then signals stop."""
+
+    def __init__(self, frames):
+        self._frames = list(frames)
+        self.started = False
+        self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def get_frame(self):
+        if not self._frames:
+            raise StopIteration
+        return self._frames.pop(0)
+
+
+def _point_hand(ix):
+    pts = [_LM(0.5, 0.95) for _ in range(21)]
+    pts[2] = _LM(0.42, 0.85); pts[3] = _LM(0.40, 0.82)  # thumb MCP/IP: keep thumb curled
+    pts[5] = _LM(0.5, 0.70); pts[6] = _LM(0.5, 0.58); pts[8] = _LM(ix, 0.4)
+    for tip, pip, mcp in ((12, 10, 9), (16, 14, 13), (20, 18, 17)):
+        pts[pip] = _LM(0.55, 0.60); pts[tip] = _LM(0.55, 0.66)
+    pts[4] = _LM(0.46, 0.84)  # thumb tip not extended relative to MCP/IP
+    return pts
+
+
+def test_run_loop_processes_frames_and_drives_hid():
+    frames = [
+        (np.zeros((10, 10, 3), np.uint8), _point_hand(0.3 + 0.02 * i), i / 30.0)
+        for i in range(20)
+    ]
+    pipeline = _FakePipeline(frames)
+    snapshots = []
+    engine, hid = run_loop(pipeline, on_snapshot=snapshots.append)
+    assert pipeline.started and pipeline.stopped
+    assert any(e[0] == "move" for e in hid.events)
+    assert len(snapshots) == 20
