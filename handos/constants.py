@@ -53,6 +53,11 @@ HAND_LANDMARKER_URL = (
 )
 DEFAULT_OVERLAY_FPS = 15
 DEFAULT_COAST_FRAMES = 10
+# Temporal debounce for primitive detection: a primitive must persist this many
+# consecutive frames to become active, and be absent this many to deactivate.
+# Suppresses single-frame flicker (e.g. POINT briefly reading as L_SHAPE).
+DEFAULT_STABILIZE_ON_FRAMES = 2
+DEFAULT_STABILIZE_OFF_FRAMES = 3
 
 
 def default_handos_dir() -> Path:
@@ -110,6 +115,8 @@ __all__ = [
     "default_models_dir",
     "DEFAULT_COAST_FRAMES",
     "DEFAULT_OVERLAY_FPS",
+    "DEFAULT_STABILIZE_OFF_FRAMES",
+    "DEFAULT_STABILIZE_ON_FRAMES",
     "HAND_LANDMARKER_FILENAME",
     "HAND_LANDMARKER_URL",
     "MODELS_DIR_NAME",

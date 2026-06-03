@@ -40,6 +40,15 @@ class SequenceMatcher:
         self._edges = []
         self._fired = set()
 
+    def prime(self, primitives) -> None:
+        """Treat the given primitives as already held (no rising edge).
+
+        Used after a mode switch rebuilds the matcher: a gesture still held
+        across the switch must be released and pressed again before it can
+        fire in the new mode (prevents holding L_SHAPE from oscillating
+        between modes)."""
+        self._prev = set(primitives)
+
     def update(self, primitives: set[str], t: float) -> list:
         primitives = set(primitives)
         for p in sorted(primitives - self._prev):

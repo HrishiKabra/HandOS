@@ -142,3 +142,25 @@ def test_thumbs_up_excludes_pinch():
     prims = _classify(_hand(thb=True, pinch=True))
     assert "PINCH" in prims
     assert "THUMBS_UP" not in prims
+
+
+def test_stabilizer_suppresses_single_frame_flicker():
+    from handos.recognizer.primitives import PrimitiveStabilizer
+    s = PrimitiveStabilizer(on_frames=2, off_frames=3)
+    # POINT is steady; a one-frame spurious L_SHAPE should never activate.
+    seq = [{"POINT"}, {"POINT"}, {"POINT", "L_SHAPE"}, {"POINT"}, {"POINT"}]
+    out = [s.update(p) for p in seq]
+    assert all("POINT" in o for o in out[1:])  # POINT active after 2 frames
+    assert all("L_SHAPE" not in o for o in out)  # spurious L never activates
+
+
+def test_stabilizer_keeps_primitive_through_brief_dropout():
+    from handos.recognizer.primitives import PrimitiveStabilizer
+    s = PrimitiveStabilizer(on_frames=2, off_frames=3)
+    for p in ({"POINT"}, {"POINT"}, {"POINT"}):
+        s.update(p)
+    # Two-frame dropout (< off_frames) keeps POINT active.
+    assert "POINT" in s.update(set())
+    assert "POINT" in s.update(set())
+    # Third absent frame drops it.
+    assert "POINT" not in s.update(set())

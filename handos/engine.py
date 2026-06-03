@@ -8,7 +8,11 @@ from .cursor import CursorTracker
 from .dsl.dispatcher import ActionDispatcher
 from .dsl.parser import ParsedConfig
 from .hid.macos import ScrollMomentum
-from .recognizer.primitives import INDEX_TIP, PrimitiveRecognizer
+from .recognizer.primitives import (
+    INDEX_TIP,
+    PrimitiveRecognizer,
+    PrimitiveStabilizer,
+)
 from .recognizer.sequence import SequenceMatcher
 from .tracking import TrackingState
 
@@ -47,6 +51,7 @@ class InferenceEngine:
         for rule in config.rules:
             self._rules_by_mode.setdefault(rule.mode, []).append(rule)
         self.recognizer = PrimitiveRecognizer()
+        self.stabilizer = PrimitiveStabilizer()
         self.cursor = CursorTracker(hid, matrix, screen_size=screen_size)
         self.momentum = ScrollMomentum(hid)
         self.tracking = TrackingState(coast_frames=coast_frames)
@@ -63,7 +68,6 @@ class InferenceEngine:
         self._last_t = timestamp_s
         t_ms = timestamp_s * 1000.0
 
-        self._sync_mode()
         present = landmarks is not None
         state = self.tracking.update(present=present)
 
@@ -72,16 +76,17 @@ class InferenceEngine:
                 self.dispatcher.release_drag()
                 self.matcher.reset()
                 self.recognizer.reset()
+                self.stabilizer.reset()
                 self.cursor.reset()
                 self._last_scroll_y = None
             self.momentum.tick(dt)
             return self._snapshot(None, None, set())
 
-        primitives = self.recognizer.detect(landmarks, t_ms)
+        primitives = self.stabilizer.update(self.recognizer.detect(landmarks, t_ms))
         for rule in self.matcher.update(primitives, t_ms):
             if self.dispatcher.dispatch(rule):
                 self._last_action = rule.action.type
-        self._sync_mode()
+        self._sync_mode(primitives)
 
         control = self.dispatcher.control
         prediction = None
@@ -98,13 +103,16 @@ class InferenceEngine:
 
         return self._snapshot(landmarks, prediction, primitives)
 
-    def _sync_mode(self) -> None:
+    def _sync_mode(self, held_primitives=None) -> None:
         if self.dispatcher.current_mode != self._mode:
             self._mode = self.dispatcher.current_mode
             self.matcher = SequenceMatcher(self._rules_by_mode.get(self._mode, []))
             self.matcher.reset()
-            self.recognizer.reset()
             self.cursor.reset()
+            # The gesture that triggered the switch is usually still held; prime
+            # the new matcher so it must be released before re-firing.
+            if held_primitives:
+                self.matcher.prime(held_primitives)
 
     def _drive_scroll(self, landmarks, dt: float) -> None:
         tip = landmarks[INDEX_TIP]

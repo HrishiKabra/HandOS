@@ -120,3 +120,40 @@ def test_scroll_control_emits_scroll_events():
     for i in range(10):
         engine.process(_hand(0.5, 0.45 - 0.01 * i), timestamp_s=i / 30.0)
     assert any(e[0] == "scroll" for e in hid.events)
+
+
+def _lshape_hand():
+    pts = [_LM(0.5, 0.95) for _ in range(21)]
+    pts[2] = _LM(0.42, 0.85); pts[3] = _LM(0.40, 0.82)
+    pts[5] = _LM(0.50, 0.70); pts[9] = _LM(0.55, 0.70)
+    pts[13] = _LM(0.60, 0.71); pts[17] = _LM(0.65, 0.73)
+    for tip, pip, mcp in ((12, 10, 9), (16, 14, 13), (20, 18, 17)):
+        pts[pip] = _LM(pts[mcp].x, pts[mcp].y - 0.10)
+        pts[tip] = _LM(pts[mcp].x, pts[mcp].y + 0.06)
+    pts[6] = _LM(0.50, 0.58); pts[8] = _LM(0.50, 0.40)   # index extended
+    pts[4] = _LM(0.30, 0.78)                             # thumb extended
+    return pts
+
+
+def test_held_lshape_does_not_oscillate_modes():
+    cfg = parse_config({
+        "settings": {"default_mode": "default"},
+        "modes": {
+            "default": [{"name": "to_scroll", "match": "L_SHAPE hold 100ms",
+                         "action": {"type": "switch_mode", "target": "scroll"}}],
+            "scroll": [{"name": "to_default", "match": "L_SHAPE hold 100ms",
+                        "action": {"type": "switch_mode", "target": "default"}}],
+        },
+    })
+    hid = MacOSHID(dry_run=True)
+    dispatcher = ActionDispatcher(hid, mode=cfg.default_mode)
+    engine = InferenceEngine(cfg, dispatcher, hid, screen_size=(1000, 800))
+    modes = []
+    for i in range(40):  # hold L_SHAPE continuously for 2 seconds
+        engine.process(_lshape_hand(), timestamp_s=i * 0.05)
+        modes.append(dispatcher.current_mode)
+    # It switches to scroll exactly once and stays there while held.
+    assert modes[-1] == "scroll"
+    assert modes.count("default") >= 1  # started in default
+    switches = sum(1 for a, b in zip(modes, modes[1:]) if a != b)
+    assert switches == 1  # no oscillation back and forth

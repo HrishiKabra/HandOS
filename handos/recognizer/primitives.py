@@ -5,6 +5,8 @@ import numpy as np
 from ..constants import (
     DEFAULT_FINGER_EXTEND_RATIO,
     DEFAULT_PINCH_THRESHOLD,
+    DEFAULT_STABILIZE_OFF_FRAMES,
+    DEFAULT_STABILIZE_ON_FRAMES,
     DEFAULT_SWIPE_MIN_TRAVEL,
     DEFAULT_SWIPE_VELOCITY,
     DEFAULT_THUMB_EXTEND_RATIO,
@@ -136,3 +138,45 @@ class PrimitiveRecognizer:
             if abs(dy) / dt_s >= self.swipe_velocity:
                 out.add("SWIPE_DOWN" if dy > 0 else "SWIPE_UP")
         return out
+
+
+class PrimitiveStabilizer:
+    """Temporal debounce over per-frame primitive sets.
+
+    A primitive becomes active only after it is present for `on_frames`
+    consecutive frames, and stays active until it is absent for `off_frames`
+    consecutive frames. This suppresses single-frame misclassifications (the
+    common one being POINT briefly reading as L_SHAPE when the thumb crosses
+    the extension threshold) without adding noticeable latency.
+    """
+
+    def __init__(
+        self,
+        on_frames: int = DEFAULT_STABILIZE_ON_FRAMES,
+        off_frames: int = DEFAULT_STABILIZE_OFF_FRAMES,
+    ) -> None:
+        self.on_frames = int(on_frames)
+        self.off_frames = int(off_frames)
+        self._present: dict[str, int] = {}
+        self._absent: dict[str, int] = {}
+        self._active: set[str] = set()
+
+    def reset(self) -> None:
+        self._present.clear()
+        self._absent.clear()
+        self._active.clear()
+
+    def update(self, primitives) -> set[str]:
+        primitives = set(primitives)
+        for name in primitives:
+            self._present[name] = self._present.get(name, 0) + 1
+            self._absent[name] = 0
+            if self._present[name] >= self.on_frames:
+                self._active.add(name)
+        for name in set(self._present) | set(self._active):
+            if name not in primitives:
+                self._absent[name] = self._absent.get(name, 0) + 1
+                self._present[name] = 0
+                if self._absent[name] >= self.off_frames:
+                    self._active.discard(name)
+        return set(self._active)
