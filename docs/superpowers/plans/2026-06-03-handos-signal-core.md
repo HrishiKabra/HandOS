@@ -202,15 +202,17 @@ class KalmanCV:
         )
 
     def _Q(self, dt: float) -> np.ndarray:
+        # Continuous white-noise-acceleration (CWNA) model. The discrete
+        # piecewise-constant form (dt^4/4, dt^3/2, dt^2) under-weights position
+        # variance at q=1, dt=1/30 and lags on smooth paths; CWNA tracks better.
         dt2 = dt * dt
         dt3 = dt2 * dt
-        dt4 = dt2 * dt2
         return self.q * np.array(
             [
-                [dt4 / 4, 0, dt3 / 2, 0],
-                [0, dt4 / 4, 0, dt3 / 2],
-                [dt3 / 2, 0, dt2, 0],
-                [0, dt3 / 2, 0, dt2],
+                [dt3 / 3, 0, dt2 / 2, 0],
+                [0, dt3 / 3, 0, dt2 / 2],
+                [dt2 / 2, 0, dt, 0],
+                [0, dt2 / 2, 0, dt],
             ]
         )
 
