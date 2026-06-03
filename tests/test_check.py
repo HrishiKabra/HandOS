@@ -111,3 +111,25 @@ def test_default_checks_returns_named_probes():
     assert "accessibility" in names
     assert "screen_recording" in names
     assert "mediapipe_fps" in names
+
+
+from click.testing import CliRunner
+
+
+def test_check_command_prints_results(monkeypatch):
+    from handos import check as check_mod
+    from handos.main import main
+
+    monkeypatch.setattr(
+        check_mod,
+        "default_checks",
+        lambda: [
+            ("camera", lambda: (True, "ok")),
+            ("accessibility", lambda: (False, "not trusted")),
+        ],
+    )
+    result = CliRunner().invoke(main, ["check"])
+    assert result.exit_code == 0
+    assert "camera" in result.output
+    assert "accessibility" in result.output
+    assert "FAIL" in result.output

@@ -264,6 +264,15 @@ def benchmark(db_path):
                f"stdev {statistics.pstdev(lags):.2f}")
 
 
+@main.command()
+def check():
+    """Verify camera, accessibility, screen-recording, and fps readiness."""
+    from .check import default_checks, format_results, run_checks
+
+    results = run_checks(default_checks())
+    click.echo(format_results(results))
+
+
 if __name__ == "__main__":
     main()
 
