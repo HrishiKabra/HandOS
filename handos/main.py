@@ -113,9 +113,10 @@ def main() -> None:
 @main.command()
 @click.option("--config", "config_path", type=click.Path(path_type=Path))
 @click.option("--debug", is_flag=True, help="Show the OpenCV debug overlay.")
+@click.option("--hud", is_flag=True, help="Show the Rich terminal stats HUD.")
 @click.option("--dry-run", is_flag=True, help="Do not inject real HID events.")
 @click.option("--camera-index", type=int, default=0, show_default=True)
-def start(config_path, debug, dry_run, camera_index):
+def start(config_path, debug, hud, dry_run, camera_index):
     """Start the camera, gesture, and HID loop."""
     from .pipeline import HandLandmarkerPipeline, PipelineError
 
@@ -125,36 +126,38 @@ def start(config_path, debug, dry_run, camera_index):
     )
     pipeline = HandLandmarkerPipeline(camera_index=camera_index, target_fps=DEFAULT_TARGET_FPS)
 
+    stats_hud = None
+    hud_thread = None
+    if hud:
+        from .hud_stats import StatsHUD
+
+        stats_hud = StatsHUD()
+        hud_thread = threading.Thread(target=stats_hud.run, daemon=True)
+
+    last_frame = [None]
+    overlay_queue = queue.Queue(maxsize=1) if debug else None
+    sink = _make_snapshot_sink(hud=stats_hud, overlay_queue=overlay_queue, last_frame=last_frame)
+
     if not debug:
-        # No window: run the inference loop directly on the main thread.
+        # No window: inference on the main thread; HUD (if any) on its thread.
         try:
-            _run_live(pipeline, engine, hid, lambda snap: None, [None])
+            if hud_thread is not None:
+                hud_thread.start()
+            _run_live(pipeline, engine, hid, sink, last_frame)
         except (PipelineError, KeyboardInterrupt) as exc:
             click.echo(f"HandOS stopped: {exc}")
+        finally:
+            if stats_hud is not None:
+                stats_hud.stop()
         return
 
-    # macOS requires OpenCV HighGUI (imshow/waitKey) on the MAIN thread, so in
-    # debug mode the inference loop runs on a background thread and the overlay
-    # window is driven here on the main thread. The inference thread still never
-    # blocks on display — it only pushes snapshots to a maxsize=1 queue.
-    snapshot_queue: "queue.Queue" = queue.Queue(maxsize=1)
+    # macOS requires the OpenCV window on the main thread; inference on a
+    # background thread; HUD (if any) on its own thread.
     stop_event = threading.Event()
-    last_frame = [None]
-
-    def on_snapshot(snap):
-        if snapshot_queue.full():
-            try:
-                snapshot_queue.get_nowait()
-            except queue.Empty:
-                pass
-        try:
-            snapshot_queue.put_nowait((snap, last_frame[0]))
-        except queue.Full:
-            pass
 
     def inference():
         try:
-            _run_live(pipeline, engine, hid, on_snapshot, last_frame, stop_event)
+            _run_live(pipeline, engine, hid, sink, last_frame, stop_event)
         except PipelineError as exc:
             click.echo(f"HandOS stopped: {exc}")
         finally:
@@ -162,12 +165,16 @@ def start(config_path, debug, dry_run, camera_index):
 
     inference_thread = threading.Thread(target=inference, daemon=True)
     inference_thread.start()
+    if hud_thread is not None:
+        hud_thread.start()
     try:
-        _overlay_main(snapshot_queue, stop_event)
+        _overlay_main(overlay_queue, stop_event)
     except KeyboardInterrupt:
         pass
     finally:
         stop_event.set()
+        if stats_hud is not None:
+            stats_hud.stop()
         inference_thread.join(timeout=1.0)
         click.echo("HandOS stopped.")
 
@@ -188,6 +195,26 @@ def _run_live(pipeline, engine, hid, on_snapshot, last_frame, stop_event=None):
             on_snapshot(snap)
     finally:
         pipeline.stop()
+
+
+def _make_snapshot_sink(*, hud, overlay_queue, last_frame):
+    """Fan a snapshot out to the optional Rich HUD and overlay queue."""
+
+    def sink(snapshot) -> None:
+        if hud is not None:
+            hud.update(snapshot)
+        if overlay_queue is not None:
+            if overlay_queue.full():
+                try:
+                    overlay_queue.get_nowait()
+                except queue.Empty:
+                    pass
+            try:
+                overlay_queue.put_nowait((snapshot, last_frame[0]))
+            except queue.Full:
+                pass
+
+    return sink
 
 
 def _overlay_main(snapshot_queue, stop_event):

@@ -102,3 +102,25 @@ def test_build_engine_attaches_telemetry_when_requested(tmp_path):
     engine, hid = build_engine(cfg, dry_run=True, traces_path=db)
     assert engine.telemetry is not None
     engine.telemetry.close()
+
+
+def test_snapshot_sink_fans_out_to_hud():
+    from handos.main import _make_snapshot_sink
+    from handos.hud_stats import StatsHUD
+
+    hud = StatsHUD()
+    sink = _make_snapshot_sink(hud=hud, overlay_queue=None, last_frame=[None])
+
+    class _Snap:
+        fps = 0.0
+
+    snap = _Snap()
+    sink(snap)
+    assert hud.latest is snap
+
+
+def test_snapshot_sink_without_consumers_is_noop():
+    from handos.main import _make_snapshot_sink
+
+    sink = _make_snapshot_sink(hud=None, overlay_queue=None, last_frame=[None])
+    sink(object())  # must not raise
