@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import queue
 import threading
-import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -119,46 +118,59 @@ def start(config_path, debug, dry_run, camera_index):
     engine, hid = build_engine(config, dry_run=dry_run)
     pipeline = HandLandmarkerPipeline(camera_index=camera_index, target_fps=DEFAULT_TARGET_FPS)
 
+    if not debug:
+        # No window: run the inference loop directly on the main thread.
+        try:
+            _run_live(pipeline, engine, hid, lambda snap: None, [None])
+        except (PipelineError, KeyboardInterrupt) as exc:
+            click.echo(f"HandOS stopped: {exc}")
+        return
+
+    # macOS requires OpenCV HighGUI (imshow/waitKey) on the MAIN thread, so in
+    # debug mode the inference loop runs on a background thread and the overlay
+    # window is driven here on the main thread. The inference thread still never
+    # blocks on display — it only pushes snapshots to a maxsize=1 queue.
     snapshot_queue: "queue.Queue" = queue.Queue(maxsize=1)
     stop_event = threading.Event()
-    overlay_thread = None
-    if debug:
-        overlay_thread = threading.Thread(
-            target=_overlay_loop, args=(snapshot_queue, stop_event), daemon=True
-        )
-
-    def push(snap):
-        if debug:
-            if snapshot_queue.full():
-                try:
-                    snapshot_queue.get_nowait()
-                except queue.Empty:
-                    pass
-            snapshot_queue.put_nowait((snap, _last_frame[0]))
-
-    _last_frame = [None]
+    last_frame = [None]
 
     def on_snapshot(snap):
-        push(snap)
+        if snapshot_queue.full():
+            try:
+                snapshot_queue.get_nowait()
+            except queue.Empty:
+                pass
+        try:
+            snapshot_queue.put_nowait((snap, last_frame[0]))
+        except queue.Full:
+            pass
 
+    def inference():
+        try:
+            _run_live(pipeline, engine, hid, on_snapshot, last_frame, stop_event)
+        except PipelineError as exc:
+            click.echo(f"HandOS stopped: {exc}")
+        finally:
+            stop_event.set()
+
+    inference_thread = threading.Thread(target=inference, daemon=True)
+    inference_thread.start()
     try:
-        if overlay_thread is not None:
-            overlay_thread.start()
-        _run_live(pipeline, engine, hid, on_snapshot, _last_frame)
-    except (PipelineError, KeyboardInterrupt) as exc:
-        click.echo(f"HandOS stopped: {exc}")
+        _overlay_main(snapshot_queue, stop_event)
+    except KeyboardInterrupt:
+        pass
     finally:
         stop_event.set()
-        if overlay_thread is not None:
-            overlay_thread.join(timeout=0.5)
+        inference_thread.join(timeout=1.0)
+        click.echo("HandOS stopped.")
 
 
-def _run_live(pipeline, engine, hid, on_snapshot, last_frame):
+def _run_live(pipeline, engine, hid, on_snapshot, last_frame, stop_event=None):
     pipeline.start()
     prev_t = None
     fps = 0.0
     try:
-        while True:
+        while stop_event is None or not stop_event.is_set():
             frame, landmarks, timestamp = pipeline.get_frame()
             last_frame[0] = frame
             if prev_t is not None and timestamp > prev_t:
@@ -171,7 +183,8 @@ def _run_live(pipeline, engine, hid, on_snapshot, last_frame):
         pipeline.stop()
 
 
-def _overlay_loop(snapshot_queue, stop_event):
+def _overlay_main(snapshot_queue, stop_event):
+    """Drive the OpenCV window on the main thread (macOS HighGUI requirement)."""
     from .overlay import OverlayWindow, draw_overlay
 
     window = OverlayWindow("HandOS")
@@ -186,7 +199,6 @@ def _overlay_loop(snapshot_queue, stop_event):
             if not window.show(draw_overlay(frame.copy(), snap)):
                 stop_event.set()
                 break
-            time.sleep(1 / 15)
     finally:
         window.close()
 

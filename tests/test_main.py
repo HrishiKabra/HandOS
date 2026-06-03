@@ -55,3 +55,34 @@ def test_run_loop_processes_frames_and_drives_hid():
     assert pipeline.started and pipeline.stopped
     assert any(e[0] == "move" for e in hid.events)
     assert len(snapshots) == 20
+
+
+def test_run_live_stops_on_stop_event():
+    import threading
+
+    from handos.main import _run_live, build_engine
+    from handos.dsl.parser import parse_config
+
+    cfg = parse_config({
+        "settings": {"default_mode": "default"},
+        "modes": {"default": [
+            {"name": "cursor", "match": "POINT", "action": {"type": "cursor_control"}},
+        ]},
+    })
+    engine, hid = build_engine(cfg, dry_run=True)
+    frames = [
+        (np.zeros((10, 10, 3), np.uint8), _point_hand(0.3 + 0.01 * i), i / 30.0)
+        for i in range(100)
+    ]
+    pipeline = _FakePipeline(frames)
+    stop = threading.Event()
+    seen = {"n": 0}
+
+    def on_snap(_snap):
+        seen["n"] += 1
+        if seen["n"] == 5:
+            stop.set()  # request shutdown mid-stream
+
+    _run_live(pipeline, engine, hid, on_snap, [None], stop_event=stop)
+    assert pipeline.stopped
+    assert seen["n"] == 5  # loop checked stop_event and exited promptly
