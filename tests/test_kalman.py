@@ -49,3 +49,30 @@ def test_cv_predict_extrapolates_velocity():
         f.update((0.1 + 0.01 * i, 0.5), dt=1 / 30)
     nxt = f.predict(dt=1 / 30)
     assert nxt[0] > f.state[0] - 1e-9
+
+
+from handos.kalman import KalmanCA
+
+
+def _accel_trajectory(n=120, dt=1 / 30):
+    t = np.arange(n) * dt
+    x = 0.1 + 0.2 * t + 0.5 * 0.8 * t ** 2
+    y = 0.1 + 0.1 * t + 0.5 * 0.6 * t ** 2
+    return np.stack([x, y], axis=1)
+
+
+def test_ca_initializes_to_first_measurement():
+    f = KalmanCA()
+    out = f.update((0.3, 0.4), dt=1 / 30)
+    assert out == pytest.approx([0.3, 0.4], abs=1e-9)
+
+
+def test_ca_outperforms_cv_on_acceleration():
+    truth = _accel_trajectory()
+    rng = np.random.default_rng(2)
+    noisy = truth + rng.normal(0.0, 0.005, truth.shape)
+    cv = KalmanCV(process_noise=1.0, measurement_noise=0.005)
+    ca = KalmanCA(process_noise=1.0, measurement_noise=0.005)
+    f_cv = np.array([cv.update(tuple(p), dt=1 / 30) for p in noisy])
+    f_ca = np.array([ca.update(tuple(p), dt=1 / 30) for p in noisy])
+    assert _rmse(f_ca[15:], truth[15:]) < _rmse(f_cv[15:], truth[15:])
