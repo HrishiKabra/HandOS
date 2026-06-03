@@ -104,3 +104,25 @@ def test_snapshot_reports_hands():
     engine, hid = _engine()
     snap = engine.process([HandFrame("right", _point())], 0.0)
     assert any(h["handedness"] == "right" for h in snap.hands)
+
+
+def _pinched_at(cx):
+    p = [_lm(cx, 0.5) for _ in range(21)]
+    p[8] = _lm(cx, 0.5)
+    p[4] = _lm(cx + 0.005, 0.5)
+    return p
+
+
+def test_two_hand_spread_fires_zoom_in():
+    cfg = parse_config({"settings": {"default_mode": "default"}, "modes": {"default": [
+        {"name": "zoom_in", "match": "ZOOM_IN", "hand": "both",
+         "action": {"type": "key_combo", "keys": ["cmd", "equal"]}},
+    ]}})
+    hid = MacOSHID(dry_run=True)
+    engine = MultiHandEngine(cfg, ActionDispatcher(hid, mode="default"), hid,
+                             screen_size=(1000, 800))
+    engine.process([HandFrame("left", _pinched_at(0.4)),
+                    HandFrame("right", _pinched_at(0.5))], 0.0)        # reference
+    engine.process([HandFrame("left", _pinched_at(0.35)),
+                    HandFrame("right", _pinched_at(0.65))], 1 / 30)    # spread apart
+    assert ("key_combo", ("cmd", "equal")) in hid.events

@@ -14,6 +14,7 @@ from .constants import (
 from .cursor import CursorTracker
 from .hid.macos import ScrollMomentum
 from .recognizer.primitives import INDEX_TIP, PrimitiveRecognizer, PrimitiveStabilizer
+from .recognizer.twohand import TwoHandRecognizer
 from .recognizer.sequence import SequenceMatcher
 from .telemetry import Trace
 from .tracking import TrackingState
@@ -89,6 +90,7 @@ class MultiHandEngine:
         self.momentum = ScrollMomentum(hid)
         self._coast_frames = coast_frames
         self._states: dict[str, _HandState] = {h: self._new_state(h) for h in _HANDS}
+        self.twohand = TwoHandRecognizer()
         self._cursor_owner: str | None = None
         self._scroll_y: dict[str, float | None] = {h: None for h in _HANDS}
         self._last_t: float | None = None
@@ -109,6 +111,13 @@ class MultiHandEngine:
             r.sequence[-1] for r in self._rules_for(hand)
             if r.action.type == action_type
         }
+
+    def _combined_rules(self) -> dict:
+        out: dict[str, list] = {}
+        for r in self.rules:
+            if r.mode == self._mode and r.hand == "both" and r.sequence:
+                out.setdefault(r.sequence[-1], []).append(r)
+        return out
 
     def _new_state(self, hand: str) -> _HandState:
         return _HandState(
@@ -137,6 +146,18 @@ class MultiHandEngine:
         for hand in _HANDS:
             self._process_hand(hand, present.get(hand), t_ms, timestamp_s)
             self._sync_mode()  # a switch_mode this hand may have triggered
+
+        if "left" in present and "right" in present:
+            events = self.twohand.update(
+                present["left"].landmarks, present["right"].landmarks
+            )
+            combined = self._combined_rules()
+            for event in events:
+                for rule in combined.get(event, []):
+                    self.dispatcher.dispatch(rule)
+                    self._last_action = rule.action.type
+        else:
+            self.twohand.reset()
 
         self._arbitrate(present, dt)
         return self._snapshot(present)

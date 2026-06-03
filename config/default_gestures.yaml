@@ -56,3 +56,13 @@ modes:
 #   - name: enter_scroll
 #     match: "L_SHAPE hold 500ms"
 #     action: {type: switch_mode, target: scroll_mode}
+#
+# Two-handed zoom (pinch both hands, spread/close to zoom):
+#   - name: zoom_in
+#     match: "ZOOM_IN"
+#     hand: both
+#     action: {type: key_combo, keys: [cmd, equal]}
+#   - name: zoom_out
+#     match: "ZOOM_OUT"
+#     hand: both
+#     action: {type: key_combo, keys: [cmd, minus]}
