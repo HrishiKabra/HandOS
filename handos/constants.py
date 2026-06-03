@@ -60,6 +60,9 @@ DEFAULT_STABILIZE_ON_FRAMES = 2
 DEFAULT_STABILIZE_OFF_FRAMES = 3
 
 
+TRACES_FILENAME = "traces.db"
+
+
 def default_handos_dir() -> Path:
     return Path.home() / HANDOS_DIR_NAME
 
@@ -74,6 +77,10 @@ def default_calibration_path() -> Path:
 
 def default_models_dir():
     return default_handos_dir() / MODELS_DIR_NAME
+
+
+def default_traces_path() -> Path:
+    return default_handos_dir() / TRACES_FILENAME
 
 
 __all__ = [
@@ -120,4 +127,6 @@ __all__ = [
     "HAND_LANDMARKER_FILENAME",
     "HAND_LANDMARKER_URL",
     "MODELS_DIR_NAME",
+    "TRACES_FILENAME",
+    "default_traces_path",
 ]
