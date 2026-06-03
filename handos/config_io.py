@@ -3,7 +3,12 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from .constants import default_config_path
+from .constants import default_config_path as _default_config_path
+
+
+def default_config_path() -> Path:
+    """Thin wrapper so tests can monkeypatch handos.config_io.default_config_path."""
+    return _default_config_path()
 
 
 def bundled_default_config_path() -> Path:

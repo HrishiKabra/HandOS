@@ -121,6 +121,11 @@ def start(config_path, debug, hud, dry_run, camera_index):
     """Start the camera, gesture, and HID loop."""
     from .pipeline import HandLandmarkerPipeline, PipelineError
 
+    from .config_io import ensure_user_config
+
+    if config_path is None:
+        ensure_user_config()
+
     config = _load_config(_resolve_config_path(config_path))
     engine, hid = build_engine(
         config, dry_run=dry_run, traces_path=default_traces_path()
@@ -299,6 +304,19 @@ def check():
 
     results = run_checks(default_checks())
     click.echo(format_results(results))
+
+
+@main.command()
+def config():
+    """Open the gesture config in your editor (creating it on first run)."""
+    from .config_io import default_config_path, ensure_user_config
+
+    path = default_config_path()
+    created = ensure_user_config(path)
+    if created:
+        click.echo(f"Created default config: {path}")
+    click.echo(f"Opening {path}")
+    click.launch(str(path))
 
 
 @main.command()
