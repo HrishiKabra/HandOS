@@ -86,3 +86,19 @@ def test_run_live_stops_on_stop_event():
     _run_live(pipeline, engine, hid, on_snap, [None], stop_event=stop)
     assert pipeline.stopped
     assert seen["n"] == 5  # loop checked stop_event and exited promptly
+
+
+def test_build_engine_attaches_telemetry_when_requested(tmp_path):
+    from handos.main import build_engine
+    from handos.dsl.parser import parse_config
+
+    cfg = parse_config({
+        "settings": {"default_mode": "default"},
+        "modes": {"default": [
+            {"name": "cursor", "match": "POINT", "action": {"type": "cursor_control"}},
+        ]},
+    })
+    db = tmp_path / "traces.db"
+    engine, hid = build_engine(cfg, dry_run=True, traces_path=db)
+    assert engine.telemetry is not None
+    engine.telemetry.close()

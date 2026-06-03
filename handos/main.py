@@ -28,7 +28,7 @@ def _load_config(config_path: Path):
     return parse_config(raw)
 
 
-def build_engine(config, *, dry_run: bool = False):
+def build_engine(config, *, dry_run: bool = False, traces_path=None):
     hid = MacOSHID(dry_run=dry_run)
     dispatcher = ActionDispatcher(hid, mode=config.default_mode)
     screen = get_main_display_size()
@@ -36,8 +36,10 @@ def build_engine(config, *, dry_run: bool = False):
     cal = calibration_path(None)
     if cal.exists():
         matrix = load_calibration(cal)
+    telemetry = TraceWriter(traces_path) if traces_path is not None else None
     engine = InferenceEngine(
-        config, dispatcher, hid, screen_size=screen, matrix=matrix
+        config, dispatcher, hid, screen_size=screen, matrix=matrix,
+        telemetry=telemetry,
     )
     return engine, hid
 
@@ -118,7 +120,9 @@ def start(config_path, debug, dry_run, camera_index):
     from .pipeline import HandLandmarkerPipeline, PipelineError
 
     config = _load_config(_resolve_config_path(config_path))
-    engine, hid = build_engine(config, dry_run=dry_run)
+    engine, hid = build_engine(
+        config, dry_run=dry_run, traces_path=default_traces_path()
+    )
     pipeline = HandLandmarkerPipeline(camera_index=camera_index, target_fps=DEFAULT_TARGET_FPS)
 
     if not debug:
