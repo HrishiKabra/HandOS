@@ -115,3 +115,23 @@ def test_pinch_not_lshape():
 def test_ambiguous_is_unknown():
     # index + pinky only (a "rock" sign) maps to no defined class.
     assert _classify(_hand(idx=True, pky=True)) == {"UNKNOWN"}
+
+
+def _flat_hand_at(wx, wy):
+    lm = _base_hand()
+    lm[WRIST] = [wx, wy]
+    return lm
+
+
+def test_fast_rightward_motion_emits_swipe_right():
+    r = PrimitiveRecognizer()
+    r.detect(_flat_hand_at(0.2, 0.5), timestamp_ms=0.0)
+    prims = r.detect(_flat_hand_at(0.55, 0.5), timestamp_ms=50.0)  # 0.35 in 50ms = 7/s
+    assert "SWIPE_RIGHT" in prims
+
+
+def test_slow_motion_does_not_swipe():
+    r = PrimitiveRecognizer()
+    r.detect(_flat_hand_at(0.20, 0.5), timestamp_ms=0.0)
+    prims = r.detect(_flat_hand_at(0.205, 0.5), timestamp_ms=50.0)
+    assert not any(p.startswith("SWIPE") for p in prims)

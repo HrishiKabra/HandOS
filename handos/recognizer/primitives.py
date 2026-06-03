@@ -5,6 +5,8 @@ import numpy as np
 from ..constants import (
     DEFAULT_FINGER_EXTEND_RATIO,
     DEFAULT_PINCH_THRESHOLD,
+    DEFAULT_SWIPE_MIN_TRAVEL,
+    DEFAULT_SWIPE_VELOCITY,
     DEFAULT_THUMB_EXTEND_RATIO,
 )
 
@@ -68,8 +70,20 @@ ALL_PRIMITIVES = POSE_PRIMITIVES + SWIPE_PRIMITIVES
 class PrimitiveRecognizer:
     """Classifies a single frame of landmarks into a set of primitives."""
 
-    def __init__(self, *, pinch_threshold: float = DEFAULT_PINCH_THRESHOLD) -> None:
+    def __init__(
+        self,
+        *,
+        pinch_threshold: float = DEFAULT_PINCH_THRESHOLD,
+        swipe_velocity: float = DEFAULT_SWIPE_VELOCITY,
+        swipe_min_travel: float = DEFAULT_SWIPE_MIN_TRAVEL,
+    ) -> None:
         self.pinch_threshold = float(pinch_threshold)
+        self.swipe_velocity = float(swipe_velocity)
+        self.swipe_min_travel = float(swipe_min_travel)
+        self._prev_wrist: tuple[float, float, float] | None = None
+
+    def reset(self) -> None:
+        self._prev_wrist = None
 
     def detect(self, landmarks, timestamp_ms: float) -> set[str]:
         idx = finger_extended(landmarks, INDEX_TIP, INDEX_PIP, INDEX_MCP)
@@ -96,6 +110,28 @@ class PrimitiveRecognizer:
         if thb and not idx and not mid and not rng and not pky:
             prims.add("THUMBS_UP")
 
+        prims |= self._detect_swipe(landmarks, timestamp_ms)
+
         if not prims:
             prims.add("UNKNOWN")
         return prims
+
+    def _detect_swipe(self, landmarks, timestamp_ms: float) -> set[str]:
+        wrist = _xy(landmarks, WRIST)
+        prev = self._prev_wrist
+        self._prev_wrist = (float(wrist[0]), float(wrist[1]), float(timestamp_ms))
+        if prev is None:
+            return set()
+        dt_s = (timestamp_ms - prev[2]) / 1000.0
+        if dt_s <= 0:
+            return set()
+        dx = wrist[0] - prev[0]
+        dy = wrist[1] - prev[1]
+        out: set[str] = set()
+        if abs(dx) >= self.swipe_min_travel and abs(dx) >= abs(dy):
+            if abs(dx) / dt_s >= self.swipe_velocity:
+                out.add("SWIPE_RIGHT" if dx > 0 else "SWIPE_LEFT")
+        if abs(dy) >= self.swipe_min_travel and abs(dy) > abs(dx):
+            if abs(dy) / dt_s >= self.swipe_velocity:
+                out.add("SWIPE_DOWN" if dy > 0 else "SWIPE_UP")
+        return out
