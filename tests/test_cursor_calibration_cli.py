@@ -5,7 +5,7 @@ import importlib
 import os
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -385,6 +385,83 @@ def test_pipeline_and_hud_import_without_optional_camera_or_gui_deps(monkeypatch
 
     importlib.import_module("handos.pipeline")
     importlib.import_module("handos.hud")
+
+
+def test_hud_builds_rgb_thumbnail_ppm_from_bgr_frame():
+    from handos.hud import _frame_to_ppm
+
+    frame = np.array(
+        [
+            [[0, 0, 255], [0, 255, 0]],
+            [[255, 0, 0], [255, 255, 255]],
+        ],
+        dtype=np.uint8,
+    )
+
+    ppm, width, height = _frame_to_ppm(frame, max_width=8, max_height=8)
+
+    assert width == 2
+    assert height == 2
+    assert ppm.startswith(b"P6\n2 2\n255\n")
+    assert ppm.endswith(
+        bytes(
+            [
+                255,
+                0,
+                0,
+                0,
+                255,
+                0,
+                0,
+                0,
+                255,
+                255,
+                255,
+                255,
+            ],
+        ),
+    )
+
+
+def test_hud_maps_landmarks_to_thumbnail_points():
+    from handos.hud import _landmark_canvas_points
+
+    points = _landmark_canvas_points(
+        make_object_landmarks(index=(0.25, 0.50), middle=(0.75, 0.25)),
+        width=320,
+        height=180,
+    )
+
+    assert len(points) == 21
+    assert points[8] == pytest.approx((80.0, 90.0))
+    assert points[12] == pytest.approx((240.0, 45.0))
+
+
+def test_pipeline_create_hands_falls_back_to_direct_mediapipe_solutions_import(
+    monkeypatch,
+):
+    from handos.pipeline import HandPipeline
+
+    class FakeHands:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    mediapipe_module = ModuleType("mediapipe")
+    python_module = ModuleType("mediapipe.python")
+    solutions_module = ModuleType("mediapipe.python.solutions")
+    hands_module = ModuleType("mediapipe.python.solutions.hands")
+    hands_module.Hands = FakeHands
+
+    monkeypatch.setitem(sys.modules, "mediapipe", mediapipe_module)
+    monkeypatch.setitem(sys.modules, "mediapipe.python", python_module)
+    monkeypatch.setitem(sys.modules, "mediapipe.python.solutions", solutions_module)
+    monkeypatch.setitem(sys.modules, "mediapipe.python.solutions.hands", hands_module)
+
+    hands = HandPipeline._create_hands(mediapipe_module)
+
+    assert isinstance(hands, FakeHands)
+    assert hands.kwargs["max_num_hands"] == 1
+    assert hands.kwargs["min_detection_confidence"] == pytest.approx(0.6)
 
 
 class FakeHID:

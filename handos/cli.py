@@ -123,6 +123,7 @@ def start(
                     last_gesture=runtime.last_fired_gesture,
                     fps=fps,
                     frame=frame,
+                    landmarks=landmarks,
                 )
     except KeyboardInterrupt:
         click.echo("HandOS stopped.")

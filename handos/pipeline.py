@@ -51,15 +51,10 @@ class HandPipeline:
 
         self._configure_capture(cv2, capture)
         try:
-            hands = mp.solutions.hands.Hands(
-                static_image_mode=False,
-                max_num_hands=1,
-                min_detection_confidence=0.6,
-                min_tracking_confidence=0.6,
-            )
+            hands = self._create_hands(mp)
         except Exception as exc:
             capture.release()
-            raise PipelineError("could not initialize MediaPipe Hands") from exc
+            raise PipelineError(f"could not initialize MediaPipe Hands: {exc}") from exc
 
         self._cv2 = cv2
         self._capture = capture
@@ -108,6 +103,26 @@ class HandPipeline:
                 # Some Linux camera backends expose a property but reject it.
                 # HandOS can continue with the backend default in that case.
                 continue
+
+    @staticmethod
+    def _create_hands(mp: Any) -> Any:
+        try:
+            hands_module = mp.solutions.hands
+        except AttributeError:
+            try:
+                from mediapipe.python.solutions import hands as hands_module
+            except Exception as exc:
+                raise PipelineError(
+                    "MediaPipe Hands API is unavailable; reinstall the official "
+                    "mediapipe package",
+                ) from exc
+
+        return hands_module.Hands(
+            static_image_mode=False,
+            max_num_hands=1,
+            min_detection_confidence=0.6,
+            min_tracking_confidence=0.6,
+        )
 
     @staticmethod
     def _extract_landmarks(results: Any) -> list[Any] | None:
