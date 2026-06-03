@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+
+from handos.cursor import CursorTracker
+from handos.hid.macos import MacOSHID
+
+
+@dataclass
+class _LM:
+    x: float
+    y: float
+    z: float = 0.0
+
+
+def _hand(index_xy):
+    pts = [_LM(0.5, 0.5) for _ in range(21)]
+    pts[8] = _LM(index_xy[0], index_xy[1])
+    return pts
+
+
+def _identity_affine(w, h):
+    return np.array([[w, 0.0, 0.0], [0.0, h, 0.0]])
+
+
+def test_cursor_emits_move_after_warmup():
+    hid = MacOSHID(dry_run=True)
+    tracker = CursorTracker(
+        hid, _identity_affine(1000, 800), screen_size=(1000, 800),
+        deadzone_px=1.0, measurement_noise=0.0001,
+    )
+    for i in range(15):
+        tracker.update(_hand((0.2 + 0.02 * i, 0.5)), dt=1 / 30)
+    moves = [e for e in hid.events if e[0] == "move"]
+    assert moves, "expected at least one move event"
+    assert 200 <= moves[-1][1] <= 520
+
+
+def test_cursor_deadzone_suppresses_microjitter():
+    hid = MacOSHID(dry_run=True)
+    tracker = CursorTracker(
+        hid, _identity_affine(1000, 800), screen_size=(1000, 800),
+        deadzone_px=50.0, measurement_noise=0.0001,
+    )
+    tracker.update(_hand((0.5, 0.5)), dt=1 / 30)
+    before = len([e for e in hid.events if e[0] == "move"])
+    for _ in range(10):
+        tracker.update(_hand((0.5001, 0.5001)), dt=1 / 30)
+    after = len([e for e in hid.events if e[0] == "move"])
+    assert after == before
+
+
+def test_cursor_inactive_does_not_move():
+    hid = MacOSHID(dry_run=True)
+    tracker = CursorTracker(
+        hid, _identity_affine(1000, 800), screen_size=(1000, 800),
+    )
+    tracker.set_active(False)
+    tracker.update(_hand((0.3, 0.6)), dt=1 / 30)
+    assert not [e for e in hid.events if e[0] == "move"]
