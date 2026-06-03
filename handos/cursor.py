@@ -8,17 +8,22 @@ import numpy as np
 from .calibration import apply_affine
 from .constants import (
     DEFAULT_CURSOR_LANDMARK,
+    DEFAULT_CURSOR_SMOOTHING,
     DEFAULT_DEADZONE_PX,
     DEFAULT_MEASUREMENT_NOISE,
+    DEFAULT_ONEEURO_BETA,
+    DEFAULT_ONEEURO_MIN_CUTOFF,
     DEFAULT_PROCESS_NOISE,
     DEFAULT_SCREEN_SIZE,
     DEFAULT_VELOCITY_THRESHOLD,
 )
+from .filters import OneEuroFilter
 from .kalman import AdaptiveKalman
 
 
 class CursorTracker:
-    """Map a fingertip landmark to absolute, calibrated HID cursor movement."""
+    """Map a fingertip landmark to absolute, calibrated HID cursor movement,
+    smoothing with a One-Euro filter (default) or the AdaptiveKalman."""
 
     def __init__(
         self,
@@ -26,6 +31,9 @@ class CursorTracker:
         matrix: Any | None = None,
         *,
         screen_size: tuple[int, int] | None = None,
+        smoothing: str = DEFAULT_CURSOR_SMOOTHING,
+        min_cutoff: float = DEFAULT_ONEEURO_MIN_CUTOFF,
+        beta: float = DEFAULT_ONEEURO_BETA,
         velocity_threshold: float = DEFAULT_VELOCITY_THRESHOLD,
         process_noise: float = DEFAULT_PROCESS_NOISE,
         measurement_noise: float = DEFAULT_MEASUREMENT_NOISE,
@@ -37,14 +45,35 @@ class CursorTracker:
         self.screen_size = screen_size or DEFAULT_SCREEN_SIZE
         self.deadzone_px = float(deadzone_px)
         self.cursor_landmark = int(cursor_landmark)
+        self.smoothing = smoothing if smoothing in ("oneeuro", "kalman") else "oneeuro"
+        self._min_cutoff = float(min_cutoff)
+        self._beta = float(beta)
+        self._vt = float(velocity_threshold)
+        self._pn = float(process_noise)
+        self._mn = float(measurement_noise)
         self.active = True
-        self._kalman = AdaptiveKalman(
-            velocity_threshold=velocity_threshold,
-            process_noise=process_noise,
-            measurement_noise=measurement_noise,
-        )
-        self._last_screen: tuple[float, float] | None = None
         self.last_residual_px = 0.0
+        self._last_screen: tuple[float, float] | None = None
+        self._build_smoother()
+
+    def _build_smoother(self) -> None:
+        if self.smoothing == "oneeuro":
+            self._fx = OneEuroFilter(self._min_cutoff, self._beta)
+            self._fy = OneEuroFilter(self._min_cutoff, self._beta)
+            self._kalman = None
+        else:
+            self._fx = self._fy = None
+            self._kalman = AdaptiveKalman(
+                velocity_threshold=self._vt,
+                process_noise=self._pn,
+                measurement_noise=self._mn,
+            )
+
+    def _smooth(self, mx: float, my: float, dt: float) -> tuple[float, float]:
+        if self.smoothing == "oneeuro":
+            return self._fx.filter(mx, dt), self._fy.filter(my, dt)
+        out = self._kalman.update((mx, my), dt)
+        return float(out[0]), float(out[1])
 
     def set_active(self, active: bool) -> None:
         active = bool(active)
@@ -61,12 +90,7 @@ class CursorTracker:
 
     def reset(self) -> None:
         self._last_screen = None
-        vt = self._kalman.threshold
-        self._kalman = AdaptiveKalman(
-            velocity_threshold=vt,
-            process_noise=self._kalman.cv.q,
-            measurement_noise=self._kalman.cv.r,
-        )
+        self._build_smoother()
 
     def update(
         self, landmarks: Any, dt: float, *, dragging: bool = False
@@ -76,7 +100,7 @@ class CursorTracker:
         point = landmarks[self.cursor_landmark]
         mx = float(point.x if hasattr(point, "x") else point[0])
         my = float(point.y if hasattr(point, "y") else point[1])
-        smoothed = self._kalman.update((mx, my), dt)
+        smoothed = self._smooth(mx, my, dt)
         screen = self._to_screen(smoothed)
         raw_screen = self._to_screen((mx, my))
         self.last_residual_px = float(
@@ -97,9 +121,6 @@ class CursorTracker:
             sx, sy = apply_affine(self.matrix, normalized)
         else:
             sx, sy = float(normalized[0]) * w, float(normalized[1]) * h
-        # Never command the cursor off-display. estimateAffinePartial2D is a
-        # similarity transform (uniform scale), so an aspect-mismatched
-        # calibration can push the mapped point past an edge; clamp it.
         return (min(max(sx, 0.0), float(w)), min(max(sy, 0.0), float(h)))
 
 

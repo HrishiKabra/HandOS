@@ -91,3 +91,33 @@ def test_cursor_exposes_smoothing_residual():
     tracker.update(_hand((0.8, 0.8)), dt=1 / 30)
     assert tracker.last_residual_px >= 0.0
     assert isinstance(tracker.last_residual_px, float)
+
+
+def test_oneeuro_is_default_and_smooths():
+    hid = MacOSHID(dry_run=True)
+    tracker = CursorTracker(
+        hid, _identity_affine(1000, 800), screen_size=(1000, 800), deadzone_px=0.0,
+    )
+    assert tracker.smoothing == "oneeuro"
+    # Jittery input around a point -> output varies less than the raw input.
+    import numpy as np
+    rng = np.random.default_rng(0)
+    outs = []
+    for _ in range(60):
+        jx = 0.5 + float(rng.normal(0, 0.02))
+        jy = 0.5 + float(rng.normal(0, 0.02))
+        outs.append(tracker._smooth(jx, jy, dt=1 / 30))
+    xs = [o[0] for o in outs[20:]]
+    assert np.std(xs) < 0.02  # smoothed below the input jitter std
+
+
+def test_kalman_smoother_still_available():
+    hid = MacOSHID(dry_run=True)
+    tracker = CursorTracker(
+        hid, _identity_affine(1000, 800), screen_size=(1000, 800),
+        smoothing="kalman", measurement_noise=0.01,
+    )
+    assert tracker.smoothing == "kalman"
+    for i in range(10):
+        tracker.update(_hand((0.3 + 0.02 * i, 0.5)), dt=1 / 30)
+    assert any(e[0] == "move" for e in hid.events)
