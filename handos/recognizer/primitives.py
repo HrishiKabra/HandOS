@@ -50,3 +50,52 @@ def thumb_extended(landmarks) -> bool:
 
 def pinch_distance(landmarks) -> float:
     return float(np.linalg.norm(_xy(landmarks, THUMB_TIP) - _xy(landmarks, INDEX_TIP)))
+
+
+POSE_PRIMITIVES = (
+    "POINT",
+    "TWO_FINGER",
+    "OPEN_PALM",
+    "FIST",
+    "L_SHAPE",
+    "THUMBS_UP",
+    "PINCH",
+)
+SWIPE_PRIMITIVES = ("SWIPE_LEFT", "SWIPE_RIGHT", "SWIPE_UP", "SWIPE_DOWN")
+ALL_PRIMITIVES = POSE_PRIMITIVES + SWIPE_PRIMITIVES
+
+
+class PrimitiveRecognizer:
+    """Classifies a single frame of landmarks into a set of primitives."""
+
+    def __init__(self, *, pinch_threshold: float = DEFAULT_PINCH_THRESHOLD) -> None:
+        self.pinch_threshold = float(pinch_threshold)
+
+    def detect(self, landmarks, timestamp_ms: float) -> set[str]:
+        idx = finger_extended(landmarks, INDEX_TIP, INDEX_PIP, INDEX_MCP)
+        mid = finger_extended(landmarks, MIDDLE_TIP, MIDDLE_PIP, MIDDLE_MCP)
+        rng = finger_extended(landmarks, RING_TIP, RING_PIP, RING_MCP)
+        pky = finger_extended(landmarks, PINKY_TIP, PINKY_PIP, PINKY_MCP)
+        thb = thumb_extended(landmarks)
+        pinched = pinch_distance(landmarks) < self.pinch_threshold
+
+        prims: set[str] = set()
+        if pinched:
+            prims.add("PINCH")
+        if idx and not mid and not rng and not pky and not thb:
+            prims.add("POINT")
+        if idx and mid and not rng and not pky:
+            prims.add("TWO_FINGER")
+        if idx and mid and rng and pky and thb:
+            prims.add("OPEN_PALM")
+        if not idx and not mid and not rng and not pky and not thb:
+            prims.add("FIST")
+        # L_SHAPE is thumb+index spread apart; a pinch (tips together) is not L.
+        if idx and thb and not mid and not rng and not pky and not pinched:
+            prims.add("L_SHAPE")
+        if thb and not idx and not mid and not rng and not pky:
+            prims.add("THUMBS_UP")
+
+        if not prims:
+            prims.add("UNKNOWN")
+        return prims

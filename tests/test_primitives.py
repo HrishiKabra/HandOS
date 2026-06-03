@@ -57,3 +57,61 @@ def test_pinch_distance_measures_thumb_to_index():
     lm[4] = [0.50, 0.50]
     lm[8] = [0.53, 0.54]
     assert pinch_distance(lm) == pytest.approx(0.05, abs=1e-9)
+
+
+from handos.recognizer.primitives import PrimitiveRecognizer
+
+
+def _hand(*, idx=False, mid=False, rng=False, pky=False, thb=False, pinch=False):
+    lm = _base_hand()
+    for ext, (t, p, m) in zip(
+        (idx, mid, rng, pky),
+        ((8, 6, 5), (12, 10, 9), (16, 14, 13), (20, 18, 17)),
+    ):
+        (_extend if ext else _curl)(lm, t, p, m)
+    lm[4] = [0.30, 0.78] if thb else [0.46, 0.84]
+    if pinch:
+        lm[4] = lm[8] + [0.01, 0.01]
+    return lm
+
+
+def _classify(lm):
+    return PrimitiveRecognizer().detect(lm, timestamp_ms=0.0)
+
+
+def test_point():
+    assert "POINT" in _classify(_hand(idx=True))
+    assert "L_SHAPE" not in _classify(_hand(idx=True))
+
+
+def test_two_finger():
+    assert "TWO_FINGER" in _classify(_hand(idx=True, mid=True))
+
+
+def test_open_palm():
+    assert "OPEN_PALM" in _classify(_hand(idx=True, mid=True, rng=True, pky=True, thb=True))
+
+
+def test_fist():
+    assert "FIST" in _classify(_hand())
+
+
+def test_l_shape_excludes_pinch():
+    prims = _classify(_hand(idx=True, thb=True))
+    assert "L_SHAPE" in prims
+    assert "PINCH" not in prims
+
+
+def test_thumbs_up():
+    assert "THUMBS_UP" in _classify(_hand(thb=True))
+
+
+def test_pinch_not_lshape():
+    prims = _classify(_hand(idx=True, pinch=True))
+    assert "PINCH" in prims
+    assert "L_SHAPE" not in prims
+
+
+def test_ambiguous_is_unknown():
+    # index + pinky only (a "rock" sign) maps to no defined class.
+    assert _classify(_hand(idx=True, pky=True)) == {"UNKNOWN"}
