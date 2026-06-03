@@ -1211,6 +1211,23 @@ git commit -m "docs: rewrite readme for phase 1 architecture and usage"
 - [ ] Legacy `runtime.py`/`hid_device.py`/`cli.py` and their tests removed; kept `hud.py` still covered by `tests/test_hud.py`; `pyproject` entry point is `handos.main:main`.
 - [ ] Whole suite green; README documents architecture, gestures, custom config, and on-device validation.
 
+## Post-review refinements (applied during execution)
+
+Folded into the shipped code via `fix: address integration review findings`:
+- Overlay maps the screen-space Kalman prediction dot into frame pixels via
+  `Snapshot.extras` (`screen_w`/`screen_h`); it was pinned to the frame edge.
+- Pipeline enforces strictly increasing `detect_for_video` timestamps.
+- `start()` joins the overlay thread on exit; `run_loop`/`_resolve_config_path`
+  fall back to the bundled `config/default_gestures.yaml`.
+- Two test-helper bugs the implementers caught and fixed: `run_loop` needed a
+  no-arg fallback, and `_point_hand` was missing thumb landmarks (read as
+  L_SHAPE instead of POINT).
+
+Deferred (noted, low impact): publish-time `package-data` for the bundled config
+(works editable/from-repo today); Kalman predict-only during COASTING (currently
+freezes — safer and ~imperceptible over ≤10 frames); factoring the duplicated
+`run_loop`/`_run_live` frame loop.
+
 ## On-device validation (not runnable in CI; user runs on the Mac)
 
 1. `handos start --debug` → overlay window shows the mirrored camera with landmarks + skeleton.
