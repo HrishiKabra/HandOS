@@ -40,6 +40,7 @@ def build_engine(config, *, dry_run: bool = False, traces_path=None):
     engine = InferenceEngine(
         config, dispatcher, hid, screen_size=screen, matrix=matrix,
         telemetry=telemetry,
+        cursor_settings=getattr(config, "settings", {}).get("cursor", {}),
     )
     return engine, hid
 

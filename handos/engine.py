@@ -4,7 +4,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .constants import DEFAULT_COAST_FRAMES
+from .constants import (
+    DEFAULT_COAST_FRAMES,
+    DEFAULT_CURSOR_SMOOTHING,
+    DEFAULT_DEADZONE_PX,
+    DEFAULT_ONEEURO_BETA,
+    DEFAULT_ONEEURO_MIN_CUTOFF,
+)
 from .telemetry import Trace
 from .cursor import CursorTracker
 from .dsl.dispatcher import ActionDispatcher
@@ -47,6 +53,7 @@ class InferenceEngine:
         scroll_scale: float = 600.0,
         telemetry=None,
         clock=time.perf_counter,
+        cursor_settings: dict | None = None,
     ) -> None:
         self.dispatcher = dispatcher
         self.hid = hid
@@ -56,7 +63,14 @@ class InferenceEngine:
             self._rules_by_mode.setdefault(rule.mode, []).append(rule)
         self.recognizer = PrimitiveRecognizer()
         self.stabilizer = PrimitiveStabilizer()
-        self.cursor = CursorTracker(hid, matrix, screen_size=screen_size)
+        cs = cursor_settings or {}
+        self.cursor = CursorTracker(
+            hid, matrix, screen_size=screen_size,
+            smoothing=cs.get("smoothing", DEFAULT_CURSOR_SMOOTHING),
+            min_cutoff=float(cs.get("min_cutoff", DEFAULT_ONEEURO_MIN_CUTOFF)),
+            beta=float(cs.get("beta", DEFAULT_ONEEURO_BETA)),
+            deadzone_px=float(cs.get("deadzone_px", DEFAULT_DEADZONE_PX)),
+        )
         self.momentum = ScrollMomentum(hid)
         self.tracking = TrackingState(coast_frames=coast_frames)
         self._mode = dispatcher.current_mode

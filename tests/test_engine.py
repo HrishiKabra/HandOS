@@ -160,6 +160,23 @@ def test_held_lshape_does_not_oscillate_modes():
     assert switches == 1  # no oscillation back and forth
 
 
+def test_engine_passes_cursor_settings_to_tracker():
+    cfg = parse_config({
+        "settings": {"cursor": {"smoothing": "kalman", "deadzone_px": 9}},
+        "modes": {"default": [
+            {"name": "c", "match": "POINT", "action": {"type": "cursor_control"}},
+        ]},
+    })
+    hid = MacOSHID(dry_run=True)
+    dispatcher = ActionDispatcher(hid, mode=cfg.default_mode)
+    engine = InferenceEngine(
+        cfg, dispatcher, hid, screen_size=(1000, 800),
+        cursor_settings=cfg.settings.get("cursor", {}),
+    )
+    assert engine.cursor.smoothing == "kalman"
+    assert engine.cursor.deadzone_px == 9.0
+
+
 def test_engine_emits_trace_on_dispatch():
     from handos.telemetry import Trace
 
