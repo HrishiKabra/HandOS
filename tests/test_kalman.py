@@ -76,3 +76,28 @@ def test_ca_outperforms_cv_on_acceleration():
     f_cv = np.array([cv.update(tuple(p), dt=1 / 30) for p in noisy])
     f_ca = np.array([ca.update(tuple(p), dt=1 / 30) for p in noisy])
     assert _rmse(f_ca[15:], truth[15:]) < _rmse(f_cv[15:], truth[15:])
+
+
+from handos.kalman import AdaptiveKalman
+
+
+def test_adaptive_starts_on_cv():
+    f = AdaptiveKalman(velocity_threshold=0.35)
+    f.update((0.5, 0.5), dt=1 / 30)
+    assert f.active_model == "cv"
+
+
+def test_adaptive_switches_to_ca_on_fast_motion():
+    f = AdaptiveKalman(velocity_threshold=0.2, process_noise=1.0, measurement_noise=0.001)
+    for i in range(10):
+        f.update((0.1 + 0.1 * i, 0.5), dt=1 / 30)
+    assert f.active_model == "ca"
+
+
+def test_adaptive_migration_preserves_position():
+    f = AdaptiveKalman(velocity_threshold=0.2, process_noise=1.0, measurement_noise=0.001)
+    last = None
+    for i in range(10):
+        last = f.update((0.1 + 0.1 * i, 0.5), dt=1 / 30)
+    assert last[0] == pytest.approx(1.0, abs=0.2)
+    assert last[1] == pytest.approx(0.5, abs=0.05)

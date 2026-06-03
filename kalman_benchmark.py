@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from handos.kalman import FingertipKalman
+from handos.kalman import KalmanCV
 
 # Synthetic replay settings chosen for responsive tracking in the deterministic
 # reference benchmark. These are not production cursor defaults or a guarantee
@@ -126,15 +126,18 @@ def kalman_filter(points: np.ndarray, timestamps: np.ndarray) -> np.ndarray:
     points = _validate_points("points", points)
     timestamps = _validate_timestamps(timestamps, expected_length=len(points))
 
-    kalman = FingertipKalman(
+    kalman = KalmanCV(
         process_noise=BENCHMARK_PROCESS_NOISE,
         measurement_noise=BENCHMARK_MEASUREMENT_NOISE,
-        dt=1 / 30,
-        dead_zone_threshold=BENCHMARK_DEAD_ZONE_THRESHOLD,
     )
     estimates = np.empty_like(points)
+    prev_ts: float | None = None
+    dt_default = 1.0 / 30.0
     for index, (point, timestamp) in enumerate(zip(points, timestamps, strict=True)):
-        estimates[index] = kalman.update(point[0], point[1], timestamp=float(timestamp))
+        ts = float(timestamp)
+        dt = dt_default if prev_ts is None else max(ts - prev_ts, 1e-6)
+        prev_ts = ts
+        estimates[index] = kalman.update((point[0], point[1]), dt=dt)
     return estimates
 
 
