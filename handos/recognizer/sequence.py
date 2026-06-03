@@ -52,7 +52,10 @@ class SequenceMatcher:
         self._prev = primitives
 
         horizon = t - (self._max_gap + _EDGE_HORIZON_MS)
-        self._edges = [e for e in self._edges if (e.fall or e.rise) >= horizon]
+        self._edges = [
+            e for e in self._edges
+            if (e.fall if e.fall is not None else e.rise) >= horizon
+        ]
         # Forget fired-episode keys whose terminal edge has aged out, so the
         # same primitive can fire again on a fresh press.
         active_rises = {f"{e.rise}" for e in self._edges}

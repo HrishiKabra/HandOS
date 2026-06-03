@@ -135,3 +135,10 @@ def test_slow_motion_does_not_swipe():
     r.detect(_flat_hand_at(0.20, 0.5), timestamp_ms=0.0)
     prims = r.detect(_flat_hand_at(0.205, 0.5), timestamp_ms=50.0)
     assert not any(p.startswith("SWIPE") for p in prims)
+
+
+def test_thumbs_up_excludes_pinch():
+    # Thumb extended toward a curled, pinched index must not read as THUMBS_UP.
+    prims = _classify(_hand(thb=True, pinch=True))
+    assert "PINCH" in prims
+    assert "THUMBS_UP" not in prims

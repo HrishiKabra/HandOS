@@ -97,3 +97,24 @@ def test_parse_config_rejects_switch_to_unknown_mode():
     }
     with pytest.raises(GestureSyntaxError):
         parse_config(bad)
+
+
+def test_inverted_hold_window_rejected():
+    with pytest.raises(GestureSyntaxError):
+        parse_match_expression("PINCH hold 300..100ms")
+
+
+def test_unknown_primitive_in_config_rejected():
+    bad = {"modes": {"default": [
+        {"match": "TYPO_FOO", "action": {"type": "cursor_control"}},
+    ]}}
+    with pytest.raises(GestureSyntaxError):
+        parse_config(bad)
+
+
+def test_shell_without_command_rejected():
+    bad = {"modes": {"default": [
+        {"match": "OPEN_PALM", "action": {"type": "shell"}},
+    ]}}
+    with pytest.raises(GestureSyntaxError):
+        parse_config(bad)

@@ -67,3 +67,34 @@ def test_shell_action_uses_injected_runner():
     d = ActionDispatcher(hid, shell_runner=calls.append)
     d.dispatch(_rule("sh", Action("shell", {"command": "open -a Calculator"})))
     assert calls == ["open -a Calculator"]
+
+
+def test_dispatch_blocked_for_wrong_mode():
+    hid = MacOSHID(dry_run=True)
+    d = ActionDispatcher(hid, mode="default")
+    scroll_rule = _rule("s", Action("scroll_control"), mode="scroll_mode")
+    assert d.dispatch(scroll_rule) is False
+    assert d.control is None
+
+
+def test_drag_start_then_other_action_releases_button():
+    hid = MacOSHID(dry_run=True)
+    d = ActionDispatcher(hid)
+    d.dispatch(_rule("d", Action("drag_start", {"button": "left"})))
+    assert ("click", "left", True) in hid.events
+    # A subsequent non-drag action must release the held button.
+    d.dispatch(_rule("c", Action("cursor_control")))
+    assert ("click", "left", False) in hid.events
+    assert d.control == "cursor"
+
+
+def test_release_drag_is_idempotent_and_releases():
+    hid = MacOSHID(dry_run=True)
+    d = ActionDispatcher(hid)
+    d.dispatch(_rule("d", Action("drag_start", {"button": "left"})))
+    d.release_drag()
+    releases = [e for e in hid.events if e == ("click", "left", False)]
+    assert len(releases) == 1
+    d.release_drag()  # idempotent, no extra release
+    releases = [e for e in hid.events if e == ("click", "left", False)]
+    assert len(releases) == 1

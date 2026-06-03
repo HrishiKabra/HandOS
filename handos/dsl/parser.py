@@ -7,6 +7,7 @@ from pathlib import Path
 from lark import Lark, Transformer
 from lark.exceptions import LarkError
 
+from ..recognizer.primitives import ALL_PRIMITIVES
 from .nodes import Action, GestureRule, Match, WhenClause
 
 _GRAMMAR_PATH = Path(__file__).with_name("grammar.lark")
@@ -24,6 +25,10 @@ class _MatchTransformer(Transformer):
         return str(token)
 
     def window(self, children):
+        if children[0] > children[1]:
+            raise GestureSyntaxError(
+                f"hold window min ({children[0]}) exceeds max ({children[1]})"
+            )
         return ("window", children[0], children[1])
 
     def minimum(self, children):
@@ -114,6 +119,11 @@ def _build_rule(raw, mode, index, mode_names) -> GestureRule:
     if not isinstance(raw, dict) or "match" not in raw or "action" not in raw:
         raise GestureSyntaxError(f"{mode}[{index}] needs 'match' and 'action'")
     match = parse_match_expression(str(raw["match"]))
+    unknown = [p for p in match.sequence if p not in ALL_PRIMITIVES]
+    if unknown:
+        raise GestureSyntaxError(
+            f"{mode}[{index}] references unknown primitive(s): {unknown}"
+        )
     action = _build_action(raw["action"], mode, index, mode_names)
     when = None
     if "when" in raw:
@@ -143,4 +153,6 @@ def _build_action(raw, mode, index, mode_names) -> Action:
             raise GestureSyntaxError(f"switch_mode target not a known mode: {target}")
     if atype == "key_combo" and not params.get("keys"):
         raise GestureSyntaxError(f"{mode}[{index}] key_combo needs 'keys'")
+    if atype == "shell" and not params.get("command"):
+        raise GestureSyntaxError(f"{mode}[{index}] shell needs 'command'")
     return Action(type=atype, params=params)

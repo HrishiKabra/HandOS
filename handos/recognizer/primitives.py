@@ -107,7 +107,8 @@ class PrimitiveRecognizer:
         # L_SHAPE is thumb+index spread apart; a pinch (tips together) is not L.
         if idx and thb and not mid and not rng and not pky and not pinched:
             prims.add("L_SHAPE")
-        if thb and not idx and not mid and not rng and not pky:
+        # A pinch (thumb tip touching a curled index tip) is not a thumbs-up.
+        if thb and not idx and not mid and not rng and not pky and not pinched:
             prims.add("THUMBS_UP")
 
         prims |= self._detect_swipe(landmarks, timestamp_ms)

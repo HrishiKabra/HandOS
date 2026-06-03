@@ -37,17 +37,35 @@ class ActionDispatcher:
         self.hid = hid
         self.current_mode = mode
         self.control: str | None = None
+        self._drag_button: str | None = None
         self._active_app = active_app
         self._shell_runner = shell_runner
 
     def dispatch(self, rule: GestureRule) -> bool:
+        if rule.mode != self.current_mode:
+            return False
         if rule.when and rule.when.active_app is not None:
             if self._active_app() != rule.when.active_app:
                 return False
         self._apply(rule.action.type, rule.action.params)
         return True
 
+    def release_drag(self) -> None:
+        """Release a held drag button. Idempotent; safe to call every frame.
+
+        The inference loop (Plan 3) calls this when the drag's held primitive is
+        released; it is also called defensively before any non-drag action."""
+        if self._drag_button is not None:
+            self.hid.click(self._drag_button, False)
+            self._drag_button = None
+            if self.control == "drag":
+                self.control = None
+
     def _apply(self, atype: str, params: dict) -> None:
+        # Any action other than continuing a drag ends an in-progress drag, so a
+        # held mouse button is never left depressed.
+        if atype != "drag_start":
+            self.release_drag()
         if atype == "cursor_control":
             self.control = "cursor"
         elif atype == "scroll_control":
@@ -57,8 +75,10 @@ class ActionDispatcher:
             self.hid.click(button, True)
             self.hid.click(button, False)
         elif atype == "drag_start":
+            button = params.get("button", "left")
             self.control = "drag"
-            self.hid.click(params.get("button", "left"), True)
+            self._drag_button = button
+            self.hid.click(button, True)
         elif atype == "key_combo":
             self.hid.key_combo(params["keys"])
         elif atype == "switch_mode":
