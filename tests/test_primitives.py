@@ -164,3 +164,16 @@ def test_stabilizer_keeps_primitive_through_brief_dropout():
     assert "POINT" in s.update(set())
     # Third absent frame drops it.
     assert "POINT" not in s.update(set())
+
+
+def test_pinch_does_not_fire_fist():
+    # A loose pinch (all fingers curled + thumb on index tip) must read as PINCH,
+    # not FIST, so a left click never doubles as a right click.
+    prims = _classify(_hand(pinch=True))
+    assert "PINCH" in prims
+    assert "FIST" not in prims
+
+
+def test_clear_fist_still_fires():
+    # A clear fist (curled, thumb tucked to the side, NOT on the index) fires FIST.
+    assert "FIST" in _classify(_hand())

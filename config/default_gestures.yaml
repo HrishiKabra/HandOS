@@ -6,6 +6,7 @@
 settings:
   default_mode: default
   pinch_threshold: 0.05
+  cursor_hand: right     # which hand drives the cursor when both want it
   cursor:
     smoothing: oneeuro   # "oneeuro" (smooth, adaptive) or "kalman"
     min_cutoff: 1.0      # lower = smoother (more lag) when moving slowly
@@ -14,12 +15,16 @@ settings:
 
 modes:
   default:
-    # Move the cursor with your index finger.
-    - name: move
+    # Move the cursor with a point OR a relaxed open hand.
+    - name: move_point
       match: "POINT"
       action: {type: cursor_control}
+    - name: move_open
+      match: "OPEN_PALM"
+      action: {type: cursor_control}
 
-    # Pinch and release quickly to click; pinch and hold to drag.
+    # Pinch to left-click; pinch and HOLD, then move, to drag.
+    # (Two quick pinches register as a native double-click — no rule needed.)
     - name: left_click
       match: "PINCH hold 0..350ms"
       action: {type: click, button: left}
@@ -27,23 +32,15 @@ modes:
       match: "PINCH hold 350ms"
       action: {type: drag_start}
 
+    # Make a fist to right-click.
+    - name: right_click
+      match: "FIST"
+      action: {type: click, button: right}
+
     # Two fingers out = trackpad-style scroll (move them up/down).
     - name: scroll
       match: "TWO_FINGER"
       action: {type: scroll_control}
-
-    # Fist, then swipe to switch desktops/spaces.
-    - name: next_space
-      match: "FIST > SWIPE_RIGHT gap 400ms"
-      action: {type: key_combo, keys: [ctrl, right]}
-    - name: prev_space
-      match: "FIST > SWIPE_LEFT gap 400ms"
-      action: {type: key_combo, keys: [ctrl, left]}
-
-    # Open palm, held, opens Mission Control.
-    - name: mission_control
-      match: "OPEN_PALM hold 600ms"
-      action: {type: shell, command: "open -a 'Mission Control'"}
 
 # --- Advanced examples (uncomment / adapt) ---
 # Per-app gesture (only when Zoom is frontmost):
@@ -52,10 +49,15 @@ modes:
 #     when: {active_app: "us.zoom.xos"}
 #     action: {type: key_combo, keys: [cmd, shift, a]}
 #
-# Modes let you switch gesture sets (add a second key under `modes:`):
-#   - name: enter_scroll
-#     match: "L_SHAPE hold 500ms"
-#     action: {type: switch_mode, target: scroll_mode}
+# Switch desktops with a fist + swipe:
+#   - name: next_space
+#     match: "FIST > SWIPE_RIGHT gap 400ms"
+#     action: {type: key_combo, keys: [ctrl, right]}
+#
+# Open Mission Control with a held open palm (note: also moves the cursor above):
+#   - name: mission_control
+#     match: "OPEN_PALM hold 600ms"
+#     action: {type: shell, command: "open -a 'Mission Control'"}
 #
 # Two-handed zoom (pinch both hands, spread/close to zoom):
 #   - name: zoom_in

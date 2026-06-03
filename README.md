@@ -69,16 +69,16 @@ Press **`q`** or **`Esc`** in the overlay window (or `Ctrl-C`) to stop.
 
 | Gesture | Action |
 |---|---|
-| ☝️ **Index finger** (point) | Move the cursor |
+| ☝️ **Point** *or* 🖐️ **open hand** | Move the cursor |
 | 🤏 **Pinch** (thumb + index), quick | Left click |
-| 🤏 **Pinch and hold** | Click-and-drag |
+| 🤏 **Pinch + hold**, then move | Click-and-drag |
+| ✊ **Fist** | Right click |
 | ✌️ **Two fingers** (index + middle) | Scroll (move them up/down) |
-| ✊ **Fist → swipe** left / right | Previous / next desktop (Ctrl+←/→) |
-| 🖐️ **Open palm**, held | Mission Control |
 | 🤏🤏 **Both hands pinched → spread/close** | Zoom in / out *(opt-in)* |
 
-Both hands work at once — e.g. point with your right hand to move the cursor
-while pinching with your left to click.
+Double-click = pinch twice quickly (macOS turns two fast clicks into a
+double-click natively). Both hands work at once — e.g. point with your right hand
+to move the cursor while pinching with your left to click.
 
 ---
 

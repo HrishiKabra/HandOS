@@ -105,7 +105,9 @@ class PrimitiveRecognizer:
             prims.add("TWO_FINGER")
         if idx and mid and rng and pky and thb:
             prims.add("OPEN_PALM")
-        if not idx and not mid and not rng and not pky and not thb:
+        # A pinch (thumb tip on a curled index) can look fist-like; exclude it so
+        # a left-click pinch never also reads as a right-click fist.
+        if not idx and not mid and not rng and not pky and not thb and not pinched:
             prims.add("FIST")
         # L_SHAPE is thumb+index spread apart; a pinch (tips together) is not L.
         if idx and thb and not mid and not rng and not pky and not pinched:
