@@ -27,6 +27,7 @@ _KEY_CODES = {
     "n": 45, "m": 46,
     "return": 36, "enter": 36, "tab": 48, "space": 49, "escape": 53, "esc": 53,
     "left": 123, "right": 124, "down": 125, "up": 126,
+    "equal": 24, "minus": 27,
 }
 
 

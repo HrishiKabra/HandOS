@@ -158,3 +158,26 @@ def test_rule_hand_rejects_unknown():
         parse_config({"modes": {"default": [
             {"match": "POINT", "hand": "third", "action": {"type": "cursor_control"}},
         ]}})
+
+
+def test_both_hand_rule_accepts_combined_primitive():
+    cfg = parse_config({"modes": {"default": [
+        {"match": "ZOOM_IN", "hand": "both",
+         "action": {"type": "key_combo", "keys": ["cmd", "equal"]}},
+    ]}})
+    assert cfg.rules[0].hand == "both"
+    assert cfg.rules[0].sequence == ("ZOOM_IN",)
+
+
+def test_both_hand_rule_rejects_regular_primitive():
+    with pytest.raises(GestureSyntaxError):
+        parse_config({"modes": {"default": [
+            {"match": "POINT", "hand": "both", "action": {"type": "cursor_control"}},
+        ]}})
+
+
+def test_regular_rule_rejects_combined_primitive():
+    with pytest.raises(GestureSyntaxError):
+        parse_config({"modes": {"default": [
+            {"match": "ZOOM_IN", "action": {"type": "cursor_control"}},
+        ]}})

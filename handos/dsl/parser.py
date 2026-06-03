@@ -7,7 +7,7 @@ from pathlib import Path
 from lark import Lark, Transformer
 from lark.exceptions import LarkError
 
-from ..recognizer.primitives import ALL_PRIMITIVES
+from ..recognizer.primitives import ALL_PRIMITIVES, COMBINED_PRIMITIVES
 from .nodes import Action, GestureRule, Match, WhenClause
 
 _GRAMMAR_PATH = Path(__file__).with_name("grammar.lark")
@@ -122,19 +122,21 @@ def _build_rule(raw, mode, index, mode_names) -> GestureRule:
     if not isinstance(raw, dict) or "match" not in raw or "action" not in raw:
         raise GestureSyntaxError(f"{mode}[{index}] needs 'match' and 'action'")
     match = parse_match_expression(str(raw["match"]))
-    unknown = [p for p in match.sequence if p not in ALL_PRIMITIVES]
+    hand = str(raw.get("hand", "any")).lower()
+    if hand not in KNOWN_HANDS:
+        raise GestureSyntaxError(f"{mode}[{index}].hand must be one of {sorted(KNOWN_HANDS)}")
+    allowed = set(COMBINED_PRIMITIVES) if hand == "both" else set(ALL_PRIMITIVES)
+    unknown = [p for p in match.sequence if p not in allowed]
     if unknown:
+        kind = "combined" if hand == "both" else "single-hand"
         raise GestureSyntaxError(
-            f"{mode}[{index}] references unknown primitive(s): {unknown}"
+            f"{mode}[{index}] uses non-{kind} primitive(s): {unknown}"
         )
     action = _build_action(raw["action"], mode, index, mode_names)
     when = None
     if "when" in raw:
         active_app = (raw["when"] or {}).get("active_app")
         when = WhenClause(active_app=active_app)
-    hand = str(raw.get("hand", "any")).lower()
-    if hand not in KNOWN_HANDS:
-        raise GestureSyntaxError(f"{mode}[{index}].hand must be one of {sorted(KNOWN_HANDS)}")
     name = raw.get("name", f"{mode}[{index}]:{raw['match']}")
     return GestureRule(
         name=name,
