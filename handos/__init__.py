@@ -7,12 +7,14 @@ from .calibration import (
     save_calibration,
 )
 from .cursor import CursorTracker
-from .kalman import FingertipKalman
+from .kalman import AdaptiveKalman, KalmanCA, KalmanCV
 
 __all__ = [
+    "AdaptiveKalman",
     "CalibrationError",
     "CursorTracker",
-    "FingertipKalman",
+    "KalmanCA",
+    "KalmanCV",
     "apply_transform",
     "calibration_path",
     "compute_perspective_transform",

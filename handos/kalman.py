@@ -1,205 +1,219 @@
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
-MIN_COVARIANCE = 1e-9
-LOW_INNOVATION_THRESHOLD = 0.01
-HIGH_INNOVATION_THRESHOLD = 0.08
-MIN_MEASUREMENT_NOISE_SCALE = 0.5
-MAX_MEASUREMENT_NOISE_SCALE = 8.0
-# Velocity starts unobserved; higher uncertainty prevents adaptive high
-# measurement noise from under-estimating early one-frame-ahead compensation.
-INITIAL_VELOCITY_COVARIANCE = 4.0
+from .constants import (
+    DEFAULT_INITIAL_VELOCITY_VARIANCE,
+    DEFAULT_MEASUREMENT_NOISE,
+    DEFAULT_PROCESS_NOISE,
+    DEFAULT_VELOCITY_THRESHOLD,
+)
 
 
-class FingertipKalman:
-    """Four-state fingertip Kalman filter for normalized camera coordinates."""
+class KalmanCV:
+    """Constant-velocity Kalman filter. State vector: [x, y, vx, vy]."""
+
+    DIM = 4
 
     def __init__(
         self,
-        process_noise: float,
-        measurement_noise: float,
-        dt: float,
-        *,
-        dead_zone_threshold: float = 0.002,
+        process_noise: float = DEFAULT_PROCESS_NOISE,
+        measurement_noise: float = DEFAULT_MEASUREMENT_NOISE,
     ) -> None:
-        self.process_noise = self._validate_non_negative("process_noise", process_noise)
-        self.measurement_noise = self._validate_non_negative(
-            "measurement_noise",
-            measurement_noise,
-        )
-        self.default_dt = self._validate_positive("dt", dt)
-        self.dead_zone_threshold = self._validate_non_negative(
-            "dead_zone_threshold",
-            dead_zone_threshold,
-        )
-        self._identity = np.eye(4)
-        self._observation_matrix = np.array(
-            [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]],
-        )
-        self.reset()
+        self.q = float(process_noise)
+        self.r = float(measurement_noise)
+        self.H = np.array([[1.0, 0, 0, 0], [0, 1.0, 0, 0]])
+        self.x: np.ndarray | None = None
+        self.P: np.ndarray | None = None
 
     @property
     def initialized(self) -> bool:
-        return self._state is not None
+        return self.x is not None
 
     @property
-    def current_dt(self) -> float:
-        return self._current_dt
+    def state(self) -> np.ndarray:
+        return np.zeros(self.DIM) if self.x is None else self.x.copy()
 
     @property
-    def measurement_noise_scale(self) -> float:
-        return self._measurement_noise_scale
+    def velocity(self) -> np.ndarray:
+        return np.zeros(2) if self.x is None else self.x[2:4].copy()
 
-    @property
-    def velocity(self) -> tuple[float, float]:
-        if self._state is None:
-            return (0.0, 0.0)
-        return (float(self._state[2]), float(self._state[3]))
+    def initialize(self, x: float, y: float) -> None:
+        self.x = np.array([x, y, 0.0, 0.0])
+        v = DEFAULT_INITIAL_VELOCITY_VARIANCE
+        self.P = np.diag([1.0, 1.0, v, v])
 
-    def update(self, x: float, y: float, timestamp: float) -> tuple[float, float]:
-        measurement_x = self._validate_finite("measurement x", x)
-        measurement_y = self._validate_finite("measurement y", y)
-        timestamp = self._validate_finite("timestamp", timestamp)
-
-        if self._state is None:
-            self._state = np.array([measurement_x, measurement_y, 0.0, 0.0])
-            self._covariance = np.diag(
-                [1.0, 1.0, INITIAL_VELOCITY_COVARIANCE, INITIAL_VELOCITY_COVARIANCE],
-            )
-            self._last_timestamp = timestamp
-            return self.predict()
-
-        if timestamp <= self._last_timestamp:
-            raise ValueError("timestamp must increase monotonically")
-
-        self._current_dt = timestamp - self._last_timestamp
-        self._last_timestamp = timestamp
-        transition = self._transition_matrix(self._current_dt)
-        process_covariance = self._process_covariance(self._current_dt)
-        measurement = np.array([measurement_x, measurement_y])
-        predicted_state = transition @ self._state
-        predicted_covariance = (
-            transition @ self._covariance @ transition.T + process_covariance
-        )
-        innovation = measurement - self._observation_matrix @ predicted_state
-        self._last_innovation_norm = float(np.linalg.norm(innovation))
-        self._measurement_noise_scale = self._adaptive_measurement_noise_scale(
-            self._last_innovation_norm,
-        )
-        innovation_covariance = (
-            self._observation_matrix
-            @ predicted_covariance
-            @ self._observation_matrix.T
-        )
-        measurement_covariance = self._measurement_covariance()
-        innovation_covariance = innovation_covariance + measurement_covariance
-        kalman_gain = np.linalg.solve(
-            innovation_covariance,
-            (predicted_covariance @ self._observation_matrix.T).T,
-        ).T
-        residual_update = self._identity - kalman_gain @ self._observation_matrix
-        self._state = predicted_state + kalman_gain @ innovation
-        self._covariance = (
-            residual_update @ predicted_covariance @ residual_update.T
-            + kalman_gain @ measurement_covariance @ kalman_gain.T
-        )
-        self._apply_dead_zone()
-        return self.predict()
-
-    def predict(self) -> tuple[float, float]:
-        if self._state is None:
-            return (0.0, 0.0)
-        predicted_state = self._transition_matrix(self._current_dt) @ self._state
-        return (
-            float(self._clip01(predicted_state[0])),
-            float(self._clip01(predicted_state[1])),
-        )
-
-    def reset(self) -> None:
-        self._state: np.ndarray | None = None
-        self._covariance = np.eye(4)
-        self._last_timestamp: float | None = None
-        self._current_dt = self.default_dt
-        self._measurement_noise_scale = 1.0
-        self._last_innovation_norm = 0.0
-
-    @staticmethod
-    def _transition_matrix(dt: float) -> np.ndarray:
+    def _F(self, dt: float) -> np.ndarray:
         return np.array(
-            [
-                [1.0, 0.0, dt, 0.0],
-                [0.0, 1.0, 0.0, dt],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
+            [[1, 0, dt, 0], [0, 1, 0, dt], [0, 0, 1, 0], [0, 0, 0, 1]],
+            dtype=float,
         )
 
-    def _process_covariance(self, dt: float) -> np.ndarray:
+    def _Q(self, dt: float) -> np.ndarray:
         dt2 = dt * dt
         dt3 = dt2 * dt
-        dt4 = dt2 * dt2
-        return self.process_noise * np.array(
+        return self.q * np.array(
             [
-                [dt4 / 4.0, 0.0, dt3 / 2.0, 0.0],
-                [0.0, dt4 / 4.0, 0.0, dt3 / 2.0],
-                [dt3 / 2.0, 0.0, dt2, 0.0],
-                [0.0, dt3 / 2.0, 0.0, dt2],
+                [dt3 / 3, 0, dt2 / 2, 0],
+                [0, dt3 / 3, 0, dt2 / 2],
+                [dt2 / 2, 0, dt, 0],
+                [0, dt2 / 2, 0, dt],
+            ]
+        )
+
+    def update(self, measurement, dt: float) -> list[float]:
+        z = np.asarray(measurement, dtype=float)
+        if self.x is None:
+            self.initialize(z[0], z[1])
+            return [float(self.x[0]), float(self.x[1])]
+        F = self._F(dt)
+        Q = self._Q(dt)
+        x_pred = F @ self.x
+        P_pred = F @ self.P @ F.T + Q
+        R = np.eye(2) * self.r
+        S = self.H @ P_pred @ self.H.T + R
+        K = P_pred @ self.H.T @ np.linalg.inv(S)
+        self.x = x_pred + K @ (z - self.H @ x_pred)
+        self.P = (np.eye(self.DIM) - K @ self.H) @ P_pred
+        return [float(self.x[0]), float(self.x[1])]
+
+    def predict(self, dt: float) -> list[float]:
+        if self.x is None:
+            return [0.0, 0.0]
+        p = self._F(dt) @ self.x
+        return [float(p[0]), float(p[1])]
+
+
+class KalmanCA:
+    """Constant-acceleration Kalman filter. State: [x, y, vx, vy, ax, ay]."""
+
+    DIM = 6
+    _AXES = ((0, 2, 4), (1, 3, 5))
+
+    def __init__(
+        self,
+        process_noise: float = DEFAULT_PROCESS_NOISE,
+        measurement_noise: float = DEFAULT_MEASUREMENT_NOISE,
+    ) -> None:
+        self.q = float(process_noise)
+        self.r = float(measurement_noise)
+        self.H = np.zeros((2, 6))
+        self.H[0, 0] = 1.0
+        self.H[1, 1] = 1.0
+        self.x: np.ndarray | None = None
+        self.P: np.ndarray | None = None
+
+    @property
+    def initialized(self) -> bool:
+        return self.x is not None
+
+    @property
+    def state(self) -> np.ndarray:
+        return np.zeros(self.DIM) if self.x is None else self.x.copy()
+
+    @property
+    def velocity(self) -> np.ndarray:
+        return np.zeros(2) if self.x is None else self.x[2:4].copy()
+
+    def initialize(self, x: float, y: float) -> None:
+        self.x = np.array([x, y, 0.0, 0.0, 0.0, 0.0])
+        v = DEFAULT_INITIAL_VELOCITY_VARIANCE
+        self.P = np.diag([1.0, 1.0, v, v, v, v])
+
+    def _F(self, dt: float) -> np.ndarray:
+        h = 0.5 * dt * dt
+        return np.array(
+            [
+                [1, 0, dt, 0, h, 0],
+                [0, 1, 0, dt, 0, h],
+                [0, 0, 1, 0, dt, 0],
+                [0, 0, 0, 1, 0, dt],
+                [0, 0, 0, 0, 1, 0],
+                [0, 0, 0, 0, 0, 1],
             ],
+            dtype=float,
         )
 
-    def _measurement_covariance(self) -> np.ndarray:
-        variance = max(
-            self.measurement_noise * self._measurement_noise_scale,
-            MIN_COVARIANCE,
-        )
-        return np.eye(2) * variance
+    def _Q(self, dt: float) -> np.ndarray:
+        g = np.array([dt ** 3 / 6.0, dt ** 2 / 2.0, dt])
+        block = self.q * np.outer(g, g)
+        Q = np.zeros((6, 6))
+        for axis in self._AXES:
+            for i, ri in enumerate(axis):
+                for j, cj in enumerate(axis):
+                    Q[ri, cj] = block[i, j]
+        return Q
 
-    def _adaptive_measurement_noise_scale(self, innovation_norm: float) -> float:
-        if innovation_norm <= LOW_INNOVATION_THRESHOLD:
-            return MIN_MEASUREMENT_NOISE_SCALE
-        if innovation_norm >= HIGH_INNOVATION_THRESHOLD:
-            return MAX_MEASUREMENT_NOISE_SCALE
+    def update(self, measurement, dt: float) -> list[float]:
+        z = np.asarray(measurement, dtype=float)
+        if self.x is None:
+            self.initialize(z[0], z[1])
+            return [float(self.x[0]), float(self.x[1])]
+        F = self._F(dt)
+        Q = self._Q(dt)
+        x_pred = F @ self.x
+        P_pred = F @ self.P @ F.T + Q
+        R = np.eye(2) * self.r
+        S = self.H @ P_pred @ self.H.T + R
+        K = P_pred @ self.H.T @ np.linalg.inv(S)
+        self.x = x_pred + K @ (z - self.H @ x_pred)
+        self.P = (np.eye(self.DIM) - K @ self.H) @ P_pred
+        return [float(self.x[0]), float(self.x[1])]
 
-        threshold_span = HIGH_INNOVATION_THRESHOLD - LOW_INNOVATION_THRESHOLD
-        interpolation_fraction = (
-            innovation_norm - LOW_INNOVATION_THRESHOLD
-        ) / threshold_span
-        scale_span = MAX_MEASUREMENT_NOISE_SCALE - MIN_MEASUREMENT_NOISE_SCALE
-        return MIN_MEASUREMENT_NOISE_SCALE + interpolation_fraction * scale_span
+    def predict(self, dt: float) -> list[float]:
+        if self.x is None:
+            return [0.0, 0.0]
+        p = self._F(dt) @ self.x
+        return [float(p[0]), float(p[1])]
 
-    def _apply_dead_zone(self) -> None:
-        if self._state is None:
+
+class AdaptiveKalman:
+    """Selects CV or CA by velocity magnitude, migrating shared state."""
+
+    def __init__(
+        self,
+        velocity_threshold: float = DEFAULT_VELOCITY_THRESHOLD,
+        process_noise: float = DEFAULT_PROCESS_NOISE,
+        measurement_noise: float = DEFAULT_MEASUREMENT_NOISE,
+    ) -> None:
+        self.threshold = float(velocity_threshold)
+        self.cv = KalmanCV(process_noise, measurement_noise)
+        self.ca = KalmanCA(process_noise, measurement_noise)
+        self._active = self.cv
+
+    @property
+    def active_model(self) -> str:
+        return "cv" if self._active is self.cv else "ca"
+
+    @property
+    def velocity(self) -> np.ndarray:
+        return self._active.velocity
+
+    def update(self, measurement, dt: float) -> list[float]:
+        out = self._active.update(measurement, dt)
+        speed = float(np.linalg.norm(self._active.velocity))
+        target = self.ca if speed >= self.threshold else self.cv
+        if target is not self._active:
+            self._migrate(self._active, target)
+            self._active = target
+        return out
+
+    def predict(self, dt: float) -> list[float]:
+        return self._active.predict(dt)
+
+    @staticmethod
+    def _migrate(src, dst) -> None:
+        if src.x is None:
             return
+        v = DEFAULT_INITIAL_VELOCITY_VARIANCE
+        if dst.DIM >= src.DIM:  # CV -> CA: keep x,y,vx,vy; zero accel
+            dst.x = np.zeros(dst.DIM)
+            dst.x[:4] = src.x[:4]
+            dst.P = np.diag([1.0, 1.0, v, v, v, v])
+            dst.P[:4, :4] = src.P[:4, :4]
+        else:  # CA -> CV: drop acceleration
+            dst.x = src.x[:4].copy()
+            dst.P = src.P[:4, :4].copy()
 
-        speed = math.hypot(float(self._state[2]), float(self._state[3]))
-        if speed < self.dead_zone_threshold:
-            self._state[2] = 0.0
-            self._state[3] = 0.0
 
-    @staticmethod
-    def _validate_finite(name: str, value: float) -> float:
-        numeric = float(value)
-        if not math.isfinite(numeric):
-            raise ValueError(f"{name} must be finite")
-        return numeric
-
-    @classmethod
-    def _validate_non_negative(cls, name: str, value: float) -> float:
-        numeric = cls._validate_finite(name, value)
-        if numeric < 0:
-            raise ValueError(f"{name} must be non-negative")
-        return numeric
-
-    @classmethod
-    def _validate_positive(cls, name: str, value: float) -> float:
-        numeric = cls._validate_finite(name, value)
-        if numeric <= 0:
-            raise ValueError(f"{name} must be positive")
-        return numeric
-
-    @staticmethod
-    def _clip01(value: float) -> float:
-        return min(1.0, max(0.0, value))
+__all__ = ["KalmanCV", "KalmanCA", "AdaptiveKalman"]

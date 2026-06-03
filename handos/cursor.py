@@ -12,11 +12,10 @@ from .constants import (
     DEFAULT_CURSOR_MEASUREMENT_NOISE,
     DEFAULT_CURSOR_PROCESS_NOISE,
     DEFAULT_CURSOR_SPEED,
-    DEFAULT_KALMAN_DEAD_ZONE,
     DEFAULT_KALMAN_DT,
     DEFAULT_SCREEN_SIZE,
 )
-from .kalman import FingertipKalman
+from .kalman import KalmanCV
 
 
 class CursorTracker:
@@ -42,11 +41,10 @@ class CursorTracker:
         self.cursor_landmark = self._validate_landmark_index(cursor_landmark)
         self.active = True
         self._previous_screen_position: tuple[float, float] | None = None
-        self._kalman = FingertipKalman(
+        self._last_timestamp: float | None = None
+        self._kalman = KalmanCV(
             process_noise=process_noise,
             measurement_noise=measurement_noise,
-            dt=DEFAULT_KALMAN_DT,
-            dead_zone_threshold=DEFAULT_KALMAN_DEAD_ZONE,
         )
 
     def update(self, landmarks: Any, timestamp: float) -> tuple[float, float] | None:
@@ -54,7 +52,12 @@ class CursorTracker:
             return None
 
         x, y = self._extract_landmark_xy(landmarks, self.cursor_landmark)
-        normalized = self._kalman.update(x, y, timestamp)
+        if self._last_timestamp is None:
+            dt = DEFAULT_KALMAN_DT
+        else:
+            dt = max(timestamp - self._last_timestamp, 1e-6)
+        self._last_timestamp = timestamp
+        normalized = self._kalman.update((x, y), dt=dt)
         screen_position = apply_transform(self.matrix, normalized)
 
         if self._previous_screen_position is None:
@@ -91,7 +94,9 @@ class CursorTracker:
 
     def _reset_tracking(self) -> None:
         self._previous_screen_position = None
-        self._kalman.reset()
+        self._last_timestamp = None
+        self._kalman.x = None
+        self._kalman.P = None
 
     @staticmethod
     def _resolve_screen_size(screen_size: tuple[int, int] | None) -> tuple[int, int]:
