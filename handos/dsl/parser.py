@@ -92,6 +92,7 @@ class ParsedConfig:
     default_mode: str
     modes: tuple[str, ...]
     rules: tuple[GestureRule, ...]
+    settings: dict
 
 
 def parse_config(document) -> ParsedConfig:
@@ -112,7 +113,7 @@ def parse_config(document) -> ParsedConfig:
             raise GestureSyntaxError(f"mode {mode!r} must be a list of rules")
         for index, raw in enumerate(raw_rules):
             rules.append(_build_rule(raw, mode, index, mode_names))
-    return ParsedConfig(default_mode, mode_names, tuple(rules))
+    return ParsedConfig(default_mode, mode_names, tuple(rules), dict(settings))
 
 
 def _build_rule(raw, mode, index, mode_names) -> GestureRule:

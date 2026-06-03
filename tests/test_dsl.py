@@ -118,3 +118,21 @@ def test_shell_without_command_rejected():
     ]}}
     with pytest.raises(GestureSyntaxError):
         parse_config(bad)
+
+
+def test_parse_config_exposes_settings():
+    cfg = parse_config({
+        "settings": {"cursor": {"smoothing": "oneeuro", "beta": 0.7}},
+        "modes": {"default": [
+            {"match": "POINT", "action": {"type": "cursor_control"}},
+        ]},
+    })
+    assert cfg.settings["cursor"]["smoothing"] == "oneeuro"
+    assert cfg.settings["cursor"]["beta"] == 0.7
+
+
+def test_parse_config_settings_defaults_to_empty():
+    cfg = parse_config({"modes": {"default": [
+        {"match": "POINT", "action": {"type": "cursor_control"}},
+    ]}})
+    assert cfg.settings == {}
