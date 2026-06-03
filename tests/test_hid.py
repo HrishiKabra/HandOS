@@ -57,3 +57,15 @@ def test_scroll_momentum_stops_below_min_speed():
     for _ in range(20):
         m.tick(1 / 30)
     assert not m.active
+
+
+def test_macos_hid_dry_run_records_key_combo():
+    hid = MacOSHID(dry_run=True)
+    hid.key_combo(["cmd", "shift", "a"])
+    assert ("key_combo", ("cmd", "shift", "a")) in hid.events
+
+
+def test_macos_hid_key_combo_rejects_unknown_key():
+    hid = MacOSHID(dry_run=True)
+    with pytest.raises(ValueError):
+        hid.key_combo(["cmd", "florble"])

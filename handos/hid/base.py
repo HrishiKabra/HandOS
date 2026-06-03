@@ -17,3 +17,7 @@ class AbstractHID(ABC):
     @abstractmethod
     def scroll(self, dx: float, dy: float) -> None:
         """Emit one pixel-unit scroll event (dy>0 scrolls content up/away)."""
+
+    @abstractmethod
+    def key_combo(self, keys) -> None:
+        """Press a chord of keys (modifiers + one key) then release them."""

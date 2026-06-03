@@ -13,6 +13,22 @@ from ..constants import (
 
 _MOUSE_BUTTONS = {"left", "right", "middle"}
 
+# Carbon/HIToolbox virtual key codes for the keys the default config uses.
+_MODIFIER_FLAGS = {
+    "cmd": 1 << 20, "command": 1 << 20,
+    "shift": 1 << 17,
+    "alt": 1 << 19, "option": 1 << 19,
+    "ctrl": 1 << 18, "control": 1 << 18,
+}
+_KEY_CODES = {
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7,
+    "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "t": 17,
+    "y": 16, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40,
+    "n": 45, "m": 46,
+    "return": 36, "enter": 36, "tab": 48, "space": 49, "escape": 53, "esc": 53,
+    "left": 123, "right": 124, "down": 125, "up": 126,
+}
+
 
 def get_main_display_size() -> tuple[float, float]:
     """Main display size in logical points; falls back to a default headless."""
@@ -74,6 +90,28 @@ class MacOSHID(AbstractHID):
             None, Q.kCGScrollEventUnitPixel, 2, int(round(dy)), int(round(dx))
         )
         Q.CGEventPost(Q.kCGHIDEventTap, event)
+
+    def key_combo(self, keys) -> None:
+        keys = tuple(str(k).lower() for k in keys)
+        mods = [k for k in keys if k in _MODIFIER_FLAGS]
+        mains = [k for k in keys if k not in _MODIFIER_FLAGS]
+        for k in keys:
+            if k not in _MODIFIER_FLAGS and k not in _KEY_CODES:
+                raise ValueError(f"unknown key: {k}")
+        if len(mains) != 1:
+            raise ValueError("key_combo needs exactly one non-modifier key")
+        self.events.append(("key_combo", keys))
+        if self.dry_run:
+            return
+        Q = self._Q
+        flags = 0
+        for m in mods:
+            flags |= _MODIFIER_FLAGS[m]
+        code = _KEY_CODES[mains[0]]
+        for down in (True, False):
+            event = Q.CGEventCreateKeyboardEvent(None, code, down)
+            Q.CGEventSetFlags(event, flags)
+            Q.CGEventPost(Q.kCGHIDEventTap, event)
 
     @staticmethod
     def _click_event(Q, button: str, down: bool):
