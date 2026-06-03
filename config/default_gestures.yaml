@@ -1,0 +1,35 @@
+settings:
+  default_mode: default
+  pinch_threshold: 0.05
+
+modes:
+  default:
+    - name: cursor
+      match: "POINT"
+      action: {type: cursor_control}
+    - name: left_click
+      match: "PINCH hold 0..300ms"
+      action: {type: click, button: left}
+    - name: drag
+      match: "PINCH hold 300ms"
+      action: {type: drag_start}
+    - name: switch_app
+      match: "FIST > SWIPE_RIGHT gap 400ms"
+      action: {type: key_combo, keys: [ctrl, right]}
+    - name: zoom_mute
+      match: "OPEN_PALM hold 400ms"
+      when: {active_app: "us.zoom.xos"}
+      action: {type: key_combo, keys: [cmd, shift, a]}
+    - name: mission_control
+      match: "OPEN_PALM hold 600ms"
+      action: {type: shell, command: "open -a 'Mission Control'"}
+    - name: to_scroll
+      match: "L_SHAPE hold 500ms"
+      action: {type: switch_mode, target: scroll_mode}
+  scroll_mode:
+    - name: scroll
+      match: "POINT"
+      action: {type: scroll_control}
+    - name: to_default
+      match: "L_SHAPE hold 500ms"
+      action: {type: switch_mode, target: default}
