@@ -1025,6 +1025,11 @@ git commit -m "feat: wire multi-hand engine into app and overlay"
 - [ ] `MultiHandEngine` runs per-hand recognition; two hands act simultaneously (move + click); cursor is arbitrated to the dominant hand; drag presses/releases per hand; scroll works; hand loss releases drag.
 - [ ] App + overlay use the multi-hand engine and draw both hands; full suite green.
 
+## Post-execution note
+`replay_recording` (recording.py) was updated to wrap landmark rows in
+`[HandFrame("right", row)]` for the new engine signature. Verified end-to-end:
+right hand moves the cursor while the left hand clicks, simultaneously.
+
 ## On-device validation
 - `handos start --debug` with both hands visible → both hands' skeletons drawn.
 - Right hand points to move the cursor while left hand pinches to click — both at once.
