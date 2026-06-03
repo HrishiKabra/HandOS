@@ -1,0 +1,11 @@
+start: sequence gapclause?
+sequence: step (">" step)*
+step: PRIMITIVE holdclause?
+holdclause: "hold" range
+range: NUMBER ".." NUMBER "ms"   -> window
+     | NUMBER "ms"               -> minimum
+gapclause: "gap" NUMBER "ms"
+PRIMITIVE: /[A-Z][A-Z_]*/
+NUMBER: /\d+/
+%import common.WS
+%ignore WS
