@@ -129,11 +129,19 @@ def record_session(
 
 
 def replay_recording(recording: Recording, engine, on_snapshot=None) -> int:
+    from .pipeline import HandFrame  # local import to avoid circular dependency
+
     count = 0
     for i in range(len(recording)):
         row = recording.landmarks[i]
-        landmarks = None if np.isnan(row).all() else row
-        snapshot = engine.process(landmarks, float(recording.timestamps[i]))
+        if np.isnan(row).all():
+            hands = []
+        else:
+            # Convert stored (21, 3) array rows back to landmark objects
+            lm = [type("P", (), {"x": float(row[j, 0]), "y": float(row[j, 1]), "z": float(row[j, 2])})()
+                  for j in range(row.shape[0])]
+            hands = [HandFrame("right", lm)]
+        snapshot = engine.process(hands, float(recording.timestamps[i]))
         if on_snapshot is not None:
             on_snapshot(snapshot)
         count += 1

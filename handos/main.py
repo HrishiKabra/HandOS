@@ -19,7 +19,7 @@ from .constants import (
 from .telemetry import TraceWriter
 from .dsl.dispatcher import ActionDispatcher
 from .dsl.parser import parse_config
-from .engine import InferenceEngine
+from .engine import MultiHandEngine
 from .hid.macos import MacOSHID, get_main_display_size
 
 
@@ -37,10 +37,11 @@ def build_engine(config, *, dry_run: bool = False, traces_path=None):
     if cal.exists():
         matrix = load_calibration(cal)
     telemetry = TraceWriter(traces_path) if traces_path is not None else None
-    engine = InferenceEngine(
+    engine = MultiHandEngine(
         config, dispatcher, hid, screen_size=screen, matrix=matrix,
         telemetry=telemetry,
         cursor_settings=getattr(config, "settings", {}).get("cursor", {}),
+        cursor_hand=getattr(config, "settings", {}).get("cursor_hand", "right"),
     )
     return engine, hid
 
@@ -74,13 +75,13 @@ def run_loop(
     try:
         while True:
             try:
-                frame, landmarks, timestamp = pipeline.get_frame()
+                frame, hands, timestamp = pipeline.get_frame()
             except StopIteration:
                 break
             if prev_t is not None and timestamp > prev_t:
                 fps = 1.0 / (timestamp - prev_t)
             prev_t = timestamp
-            snapshot = engine.process(landmarks, timestamp)
+            snapshot = engine.process(hands, timestamp)
             snapshot.fps = fps
             if on_snapshot is not None:
                 on_snapshot(snapshot)
@@ -191,12 +192,12 @@ def _run_live(pipeline, engine, hid, on_snapshot, last_frame, stop_event=None):
     fps = 0.0
     try:
         while stop_event is None or not stop_event.is_set():
-            frame, landmarks, timestamp = pipeline.get_frame()
+            frame, hands, timestamp = pipeline.get_frame()
             last_frame[0] = frame
             if prev_t is not None and timestamp > prev_t:
                 fps = 1.0 / (timestamp - prev_t)
             prev_t = timestamp
-            snap = engine.process(landmarks, timestamp)
+            snap = engine.process(hands, timestamp)
             snap.fps = fps
             on_snapshot(snap)
     finally:

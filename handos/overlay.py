@@ -24,8 +24,10 @@ def draw_overlay(frame: np.ndarray, snapshot) -> np.ndarray:
     import cv2  # type: ignore[import-not-found]
 
     h, w = frame.shape[:2]
-    lm = snapshot.landmarks
-    if lm is not None:
+    hand_lms = [hv["landmarks"] for hv in getattr(snapshot, "hands", []) if hv["landmarks"] is not None]
+    if not hand_lms and snapshot.landmarks is not None:
+        hand_lms = [snapshot.landmarks]
+    for lm in hand_lms:
         for a, b in _CONNECTIONS:
             cv2.line(frame, _px(lm[a], w, h), _px(lm[b], w, h), (0, 200, 0), 1)
         for point in lm:

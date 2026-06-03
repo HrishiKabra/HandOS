@@ -79,13 +79,13 @@ def test_replay_feeds_engine():
     seen = []
 
     class _Engine:
-        def process(self, landmarks, ts):
-            seen.append((landmarks is None, ts))
+        def process(self, hands, ts):
+            seen.append((len(hands) == 0, ts))
             return object()
 
     replay_recording(rec, _Engine(), on_snapshot=lambda s: None)
     assert len(seen) == 4
-    assert seen[2][0] is True   # frame 2 was all-NaN -> replayed as None
+    assert seen[2][0] is True   # frame 2 was all-NaN -> replayed as empty hands list
 
 
 from click.testing import CliRunner

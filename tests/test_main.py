@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from handos.main import run_loop
+from handos.pipeline import HandFrame
 
 
 @dataclass
@@ -46,7 +47,7 @@ def _point_hand(ix):
 
 def test_run_loop_processes_frames_and_drives_hid():
     frames = [
-        (np.zeros((10, 10, 3), np.uint8), _point_hand(0.3 + 0.02 * i), i / 30.0)
+        (np.zeros((10, 10, 3), np.uint8), [HandFrame("right", _point_hand(0.3 + 0.02 * i))], i / 30.0)
         for i in range(20)
     ]
     pipeline = _FakePipeline(frames)
@@ -71,7 +72,7 @@ def test_run_live_stops_on_stop_event():
     })
     engine, hid = build_engine(cfg, dry_run=True)
     frames = [
-        (np.zeros((10, 10, 3), np.uint8), _point_hand(0.3 + 0.01 * i), i / 30.0)
+        (np.zeros((10, 10, 3), np.uint8), [HandFrame("right", _point_hand(0.3 + 0.01 * i))], i / 30.0)
         for i in range(100)
     ]
     pipeline = _FakePipeline(frames)
