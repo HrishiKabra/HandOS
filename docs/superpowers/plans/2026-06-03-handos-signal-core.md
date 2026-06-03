@@ -1320,6 +1320,19 @@ git commit -m "test: add signal-core integration smoke test"
 - [ ] `CursorTracker` produces absolute, calibrated moves with a pixel deadzone.
 - [ ] All Plan 1 test files green.
 
+## Post-review refinements (applied during execution)
+
+The Task 2/3 snippets above show a teaching-clear predict/update. The shipped
+`handos/kalman.py` factors the step into shared module helpers
+`_validate_step` (rejects `dt<=0`/NaN and non-finite measurements) and
+`_predict_update` (uses `np.linalg.solve` instead of `inv`, the **Joseph-form**
+covariance update, and a `MIN_MEASUREMENT_VARIANCE = 1e-9` floor so `R` stays
+positive-definite at zero measurement noise). Both `KalmanCV` and `KalmanCA`
+call these. This restores the numerical guarantees the original
+`FingertipKalman` had and is covered by added tests (dt guard, zero-noise
+stability, CA→CV migration continuity). `CursorTracker._to_screen` clamps to
+display bounds (see Task 8 snippet).
+
 ## Hands-off / later plans
 
 - Live CGEvent injection (requires Accessibility permission) and real display
