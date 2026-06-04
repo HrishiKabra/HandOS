@@ -1,3 +1,19 @@
-.worktrees/
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging / build
+*.egg-info/
+build/
+dist/
+
+# Python caches
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Worktrees
+.worktrees/
+
+# HandOS local data (models, calibration, traces) live in ~/.handos
